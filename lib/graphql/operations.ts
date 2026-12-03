@@ -1,0 +1,152 @@
+import { gql } from '@apollo/client';
+import type { Booking } from '@/types/booking';
+
+export interface GraphQLRouteInfo {
+  distanceKm: number;
+  durationMin: number;
+  isInterstate: boolean;
+  provider: string | null;
+  polyline?: [number, number][];
+}
+
+export interface GraphQLRideOption {
+  id: string;
+  service: string;
+  type: string;
+  estimatedTime: number;
+  estimatedPrice: number;
+  distance: number;
+  ecoFriendly: boolean;
+  isPublic: boolean;
+}
+
+export interface GraphQLBooking {
+  id: string;
+  userId: string;
+  fromLocation: string;
+  toLocation: string;
+  service: string;
+  rideType: string;
+  price: number;
+  distance: number;
+  duration: number;
+  status: 'scheduled' | 'completed' | 'canceled' | 'in-progress';
+}
+
+export interface TripSearchVariables {
+  input: {
+    fromLocation: string;
+    toLocation: string;
+    fromLat: number | null;
+    fromLon: number | null;
+    toLat: number | null;
+    toLon: number | null;
+  };
+  includePolyline: boolean;
+}
+
+export interface TripSearchData {
+  tripSearch: {
+    route: GraphQLRouteInfo | null;
+    rides: GraphQLRideOption[];
+  };
+}
+
+export interface MyBookingsVariables {
+  userId?: string;
+}
+
+export interface MyBookingsData {
+  bookings: GraphQLBooking[];
+}
+
+export interface CreateBookingVariables {
+  input: {
+    userId: string;
+    fromLocation: string;
+    toLocation: string;
+    service: string;
+    rideType: string;
+    price: number;
+    distance: number;
+    duration: number;
+    status: string;
+  };
+}
+
+export interface CreateBookingData {
+  createBooking: GraphQLBooking;
+}
+
+export const TRIP_SEARCH_QUERY = gql`
+  query TripSearch($input: TripSearchInput!, $includePolyline: Boolean!) {
+    tripSearch(input: $input) {
+      route {
+        distanceKm
+        durationMin
+        isInterstate
+        provider
+        polyline @include(if: $includePolyline)
+      }
+      rides {
+        id
+        service
+        type
+        estimatedTime
+        estimatedPrice
+        distance
+        ecoFriendly
+        isPublic
+      }
+    }
+  }
+`;
+
+export const MY_BOOKINGS_QUERY = gql`
+  query MyBookings($userId: String) {
+    bookings(userId: $userId) {
+      id
+      userId
+      fromLocation
+      toLocation
+      service
+      rideType
+      price
+      distance
+      duration
+      status
+    }
+  }
+`;
+
+export const CREATE_BOOKING_MUTATION = gql`
+  mutation CreateBooking($input: CreateBookingInput!) {
+    createBooking(input: $input) {
+      id
+      userId
+      fromLocation
+      toLocation
+      service
+      rideType
+      price
+      distance
+      duration
+      status
+    }
+  }
+`;
+
+export function mapGraphQLBooking(b: GraphQLBooking): Booking {
+  return {
+    id: b.id,
+    user_id: b.userId,
+    from_location: b.fromLocation,
+    to_location: b.toLocation,
+    service: b.service,
+    ride_type: b.rideType,
+    price: b.price,
+    distance: b.distance,
+    duration: b.duration,
+    status: b.status,
+  };
+}

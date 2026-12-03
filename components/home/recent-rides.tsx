@@ -3,34 +3,37 @@
 import { useAuth } from '@/components/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import {
+  MY_BOOKINGS_QUERY,
+  MyBookingsData,
+  MyBookingsVariables,
+  mapGraphQLBooking,
+} from '@/lib/graphql/operations';
 import { getIconByName } from '@/lib/mock-data';
 import { Booking } from '@/types/booking';
+import { useQuery } from '@apollo/client/react';
 import { Calendar, Clock, MapPin } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import API from '@/lib/api';
+import { useMemo } from 'react';
 
 export function RecentRides() {
   const { user } = useAuth();
-  const [rides, setRides] = useState<Booking[]>([]);
-  const [loading, setLoading] = useState(true);
+  const isAuthenticated = Boolean(user?.id && user.id !== 'guest' && user?.sessionToken);
 
-  useEffect(() => {
-    if (!user?.id || user.id === 'guest' || !user.sessionToken) {
-      setLoading(false);
-      setRides([]);
-      return;
-    }
-    fetch(`${API}/bookings/${user.id}`, {
-      headers: {
-        'X-User-Id': user.id,
-        Authorization: `Bearer ${user.sessionToken}`,
-      },
-    })
-      .then(r => r.ok ? r.json() : [])
-      .then((data: Booking[]) => setRides(Array.isArray(data) ? data.filter(b => b.status === 'completed').slice(0, 3) : []))
-      .catch(() => setRides([]))
-      .finally(() => setLoading(false));
-  }, [user?.id, user?.sessionToken]);
+  const { data, loading } = useQuery<MyBookingsData, MyBookingsVariables>(MY_BOOKINGS_QUERY, {
+    variables: { userId: user?.id },
+    skip: !isAuthenticated,
+    fetchPolicy: 'cache-and-network',
+    errorPolicy: 'all',
+  });
+
+  const rides: Booking[] = useMemo(() => {
+    const rows = data?.bookings;
+    if (!rows || !Array.isArray(rows)) return [];
+    return rows
+      .map(mapGraphQLBooking)
+      .filter((b) => b.status === 'completed')
+      .slice(0, 3);
+  }, [data]);
 
   if (loading) {
     return (

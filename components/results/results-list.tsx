@@ -13,7 +13,15 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Bus, Car, Clock, IndianRupee, Loader2, Train, Zap, Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import API from '@/lib/api';
+import { useMutation } from '@apollo/client/react';
+import {
+  CREATE_BOOKING_MUTATION,
+  CreateBookingData,
+  CreateBookingVariables,
+  MY_BOOKINGS_QUERY,
+  MyBookingsData,
+  MyBookingsVariables,
+} from '@/lib/graphql/operations';
 
 interface RideOption {
   id: string; service: string; type: string;
@@ -70,6 +78,7 @@ export function ResultsList({ filter, rides, distanceKm, isInterstate = false, f
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(true);
   const [bookingStatus, setBookingStatus] = useState<Record<string, 'idle' | 'booking' | 'booked'>>({});
+  const [createBooking] = useMutation<CreateBookingData, CreateBookingVariables>(CREATE_BOOKING_MUTATION);
   useEffect(() => {
     setIsLoading(true);
     const t = setTimeout(() => setIsLoading(false), 800);
@@ -169,26 +178,58 @@ export function ResultsList({ filter, rides, distanceKm, isInterstate = false, f
                           }
                           setBookingStatus(prev => ({ ...prev, [option.id]: 'booking' }));
                           try {
-                            const res = await fetch(`${API}/bookings/`, {
-                              method: 'POST',
-                              headers: {
-                                'Content-Type': 'application/json',
-                                'X-User-Id': user.id,
-                                'Authorization': `Bearer ${user.sessionToken}`,
+                            const fromLocation = from || 'Pickup Location';
+                            const toLocation = to || 'Dropoff Location';
+                            const { data } = await createBooking({
+                              variables: {
+                                input: {
+                                  userId: user.id,
+                                  fromLocation,
+                                  toLocation,
+                                  service: option.service,
+                                  rideType: option.type,
+                                  price: option.estimated_price,
+                                  distance: option.distance,
+                                  duration: option.estimated_time,
+                                  status: 'scheduled',
+                                },
                               },
-                              body: JSON.stringify({
-                                user_id: user.id,
-                                from_location: from || 'Pickup Location',
-                                to_location: to || 'Dropoff Location',
-                                service: option.service,
-                                ride_type: option.type,
-                                price: option.estimated_price,
-                                distance: option.distance,
-                                duration: option.estimated_time,
-                                status: 'scheduled',
-                              }),
+                              optimisticResponse: {
+                                createBooking: {
+                                  id: `optimistic-${option.id}-${Date.now()}`,
+                                  userId: user.id,
+                                  fromLocation,
+                                  toLocation,
+                                  service: option.service,
+                                  rideType: option.type,
+                                  price: option.estimated_price,
+                                  distance: option.distance,
+                                  duration: option.estimated_time,
+                                  status: 'scheduled',
+                                },
+                              },
+                              update(cache, result) {
+                                const created = result.data?.createBooking;
+                                if (!created) return;
+                                const existing = cache.readQuery<MyBookingsData, MyBookingsVariables>({
+                                  query: MY_BOOKINGS_QUERY,
+                                  variables: { userId: user.id },
+                                });
+                                if (existing?.bookings) {
+                                  cache.writeQuery<MyBookingsData, MyBookingsVariables>({
+                                    query: MY_BOOKINGS_QUERY,
+                                    variables: { userId: user.id },
+                                    data: {
+                                      bookings: [
+                                        created,
+                                        ...existing.bookings.filter((b) => b.id !== created.id),
+                                      ],
+                                    },
+                                  });
+                                }
+                              },
                             });
-                            if (res.ok) {
+                            if (data?.createBooking) {
                               setBookingStatus(prev => ({ ...prev, [option.id]: 'booked' }));
                               setTimeout(() => {
                                 router.push('/bookings');

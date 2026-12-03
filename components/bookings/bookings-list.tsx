@@ -3,45 +3,48 @@
 import { useAuth } from '@/components/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import {
+  MY_BOOKINGS_QUERY,
+  MyBookingsData,
+  MyBookingsVariables,
+  mapGraphQLBooking,
+} from '@/lib/graphql/operations';
 import { getIconByName } from '@/lib/mock-data';
 import { Booking, BookingType } from '@/types/booking';
+import { useQuery } from '@apollo/client/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Calendar, Clock, MapPin } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 
 interface BookingsListProps {
   type: BookingType;
   onSelectBooking: (booking: Booking) => void;
 }
 
-import API from '@/lib/api';
-
 export function BookingsList({ type, onSelectBooking }: BookingsListProps) {
   const { user } = useAuth();
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [loading, setLoading] = useState(true);
+  const isAuthenticated = Boolean(user?.id && user.id !== 'guest' && user?.sessionToken);
 
-  useEffect(() => {
-    if (!user?.id || user.id === 'guest' || !user?.sessionToken) { setLoading(false); return; }
-    setLoading(true);
-    fetch(`${API}/bookings/${user.id}`, {
-      headers: {
-        'X-User-Id': user.id,
-        ...(user.sessionToken ? { Authorization: `Bearer ${user.sessionToken}` } : {}),
-      },
-    })
-      .then(r => r.json())
-      .then((data: Booking[]) => {
-        const filtered = data.filter(b =>
-          type === 'upcoming' ? b.status === 'scheduled' :
-          type === 'past'     ? b.status === 'completed' :
-                                b.status === 'canceled'
-        );
-        setBookings(filtered);
-      })
-      .catch(() => setBookings([]))
-      .finally(() => setLoading(false));
-  }, [type, user?.id, user?.sessionToken]);
+  const { data, loading } = useQuery<MyBookingsData, MyBookingsVariables>(MY_BOOKINGS_QUERY, {
+    variables: { userId: user?.id },
+    skip: !isAuthenticated,
+    fetchPolicy: 'cache-and-network',
+    errorPolicy: 'all',
+  });
+
+  const bookings = useMemo(() => {
+    const rows = data?.bookings;
+    if (!rows || !Array.isArray(rows)) return [];
+    return rows
+      .map(mapGraphQLBooking)
+      .filter((b) =>
+        type === 'upcoming'
+          ? b.status === 'scheduled'
+          : type === 'past'
+          ? b.status === 'completed'
+          : b.status === 'canceled'
+      );
+  }, [data, type]);
   
   if (loading) {
     return (

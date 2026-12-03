@@ -6,10 +6,11 @@ import { FilterBar } from '@/components/results/filter-bar';
 import { MapView } from '@/components/results/map-view';
 import { ResultsList } from '@/components/results/results-list';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TRIP_SEARCH_QUERY, TripSearchData, TripSearchVariables } from '@/lib/graphql/operations';
+import { useQuery } from '@apollo/client/react';
 import { motion } from 'framer-motion';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
-import API from '@/lib/api';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 
 interface RideOption {
   id: string; service: string; type: string;
@@ -55,105 +56,142 @@ function ResultsPageContent() {
   const [hasSearched, setHasSearched] = useState(!!(from && to));
   const [isLoading, setIsLoading] = useState(false);
 
-  const [rides, setRides]             = useState<RideOption[]>([]);
-  const [distanceKm, setDistanceKm]   = useState<number | undefined>();
-  const [durationMin, setDurationMin] = useState<number | undefined>();
-  const [isInterstate, setIsInterstate] = useState(false);
-  const [polyline, setPolyline]       = useState<[number, number][] | undefined>();
-  const [provider, setProvider]       = useState<string | undefined>();
+  const [resolvedCoords, setResolvedCoords] = useState<{
+    fromLat: number | null;
+    fromLon: number | null;
+    toLat: number | null;
+    toLon: number | null;
+    ready: boolean;
+  }>({
+    fromLat: fromLat ? parseFloat(fromLat) : null,
+    fromLon: fromLon ? parseFloat(fromLon) : null,
+    toLat: toLat ? parseFloat(toLat) : null,
+    toLon: toLon ? parseFloat(toLon) : null,
+    ready: Boolean(fromLat && fromLon && toLat && toLon),
+  });
 
-  // Fetch route info + rides from backend when coords are available (with geocoding fallback for PC search)
+  // Geocode missing coordinates when user submits raw location text without autocomplete selection
   useEffect(() => {
     if (!from || !to) return;
+
+    const initialFromLat = fromLat ? parseFloat(fromLat) : null;
+    const initialFromLon = fromLon ? parseFloat(fromLon) : null;
+    const initialToLat = toLat ? parseFloat(toLat) : null;
+    const initialToLon = toLon ? parseFloat(toLon) : null;
+
+    if (
+      initialFromLat !== null &&
+      initialFromLon !== null &&
+      initialToLat !== null &&
+      initialToLon !== null
+    ) {
+      setResolvedCoords({
+        fromLat: initialFromLat,
+        fromLon: initialFromLon,
+        toLat: initialToLat,
+        toLon: initialToLon,
+        ready: true,
+      });
+      return;
+    }
+
     let cancelled = false;
+    setResolvedCoords((prev) => ({ ...prev, ready: false }));
 
-    async function fetchAll() {
-      let fLat = fromLat ? parseFloat(fromLat) : null;
-      let fLon = fromLon ? parseFloat(fromLon) : null;
-      let tLat = toLat ? parseFloat(toLat) : null;
-      let tLon = toLon ? parseFloat(toLon) : null;
+    async function geocodeMissing() {
+      let fLat = initialFromLat;
+      let fLon = initialFromLon;
+      let tLat = initialToLat;
+      let tLon = initialToLon;
 
-      // Geocoding fallback if coordinates weren't supplied in query params (e.g. PC keyboard enter)
       if (fLat === null || fLon === null) {
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(from)}&format=json&limit=1`, { headers: { 'Accept-Language': 'en' } });
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(from)}&format=json&limit=1`,
+            { headers: { 'Accept-Language': 'en' } }
+          );
           const d = await res.json();
           if (d?.[0]) {
             fLat = parseFloat(d[0].lat);
             fLon = parseFloat(d[0].lon);
           }
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
 
       if (tLat === null || tLon === null) {
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(to)}&format=json&limit=1`, { headers: { 'Accept-Language': 'en' } });
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(to)}&format=json&limit=1`,
+            { headers: { 'Accept-Language': 'en' } }
+          );
           const d = await res.json();
           if (d?.[0]) {
             tLat = parseFloat(d[0].lat);
             tLon = parseFloat(d[0].lon);
           }
-        } catch { /* ignore */ }
-      }
-
-      if (cancelled) return;
-
-      // Route (road distance + interstate + polyline)
-      if (fLat !== null && fLon !== null && tLat !== null && tLon !== null) {
-        try {
-          const r = await fetch(`${API}/route/`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              from_lat: fLat, from_lon: fLon,
-              to_lat:   tLat, to_lon:   tLon,
-              from_name: from, to_name: to,
-            }),
-          });
-          if (r.ok && !cancelled) {
-            const d = await r.json();
-            if (typeof d?.distance_km === 'number') {
-              setDistanceKm(d.distance_km);
-            }
-            if (typeof d?.duration_min === 'number') {
-              setDurationMin(d.duration_min);
-            }
-            setIsInterstate(!!d?.is_interstate);
-            if (d?.provider) {
-              setProvider(d.provider);
-            }
-            if (d?.polyline && Array.isArray(d.polyline) && d.polyline.length > 0) {
-              setPolyline(d.polyline);
-            }
-          }
-        } catch { /* backend offline — skip */ }
-      }
-
-      // Rides
-      try {
-        const r = await fetch(`${API}/rides/search`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            from_location: from, to_location: to,
-            from_lat: fLat,
-            from_lon: fLon,
-            to_lat:   tLat,
-            to_lon:   tLon,
-          }),
-        });
-        if (r.ok && !cancelled) {
-          const d: RideOption[] = await r.json();
-          if (Array.isArray(d)) {
-            setRides(d);
-          }
+        } catch {
+          /* ignore */
         }
-      } catch { /* backend offline */ }
+      }
+
+      if (!cancelled) {
+        setResolvedCoords({
+          fromLat: fLat,
+          fromLon: fLon,
+          toLat: tLat,
+          toLon: tLon,
+          ready: true,
+        });
+      }
     }
 
-    fetchAll();
-    return () => { cancelled = true; };
+    geocodeMissing();
+    return () => {
+      cancelled = true;
+    };
   }, [from, to, fromLat, fromLon, toLat, toLon]);
+
+  // Unified GraphQL tripSearch (route + polyline + ride options in one round trip)
+  const { data: tripData } = useQuery<TripSearchData, TripSearchVariables>(TRIP_SEARCH_QUERY, {
+    variables: {
+      input: {
+        fromLocation: from,
+        toLocation: to,
+        fromLat: resolvedCoords.fromLat,
+        fromLon: resolvedCoords.fromLon,
+        toLat: resolvedCoords.toLat,
+        toLon: resolvedCoords.toLon,
+      },
+      includePolyline: showMap,
+    },
+    skip: !from || !to || !resolvedCoords.ready,
+    fetchPolicy: 'cache-first',
+    errorPolicy: 'all',
+  });
+
+  const rides: RideOption[] = useMemo(() => {
+    const items = tripData?.tripSearch?.rides;
+    if (!items || !Array.isArray(items)) return [];
+    return items.map((r) => ({
+      id: r.id,
+      service: r.service,
+      type: r.type,
+      estimated_time: r.estimatedTime,
+      estimated_price: r.estimatedPrice,
+      distance: r.distance,
+      eco_friendly: r.ecoFriendly,
+      is_public: r.isPublic,
+    }));
+  }, [tripData]);
+
+  const routeInfo = tripData?.tripSearch?.route;
+  const distanceKm = routeInfo?.distanceKm;
+  const durationMin = routeInfo?.durationMin;
+  const isInterstate = Boolean(routeInfo?.isInterstate);
+  const polyline = routeInfo?.polyline;
+  const provider = routeInfo?.provider ?? undefined;
 
   const handleSearch = (searchFrom: string, searchTo: string) => {
     if (searchFrom && searchTo) {
