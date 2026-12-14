@@ -1,10 +1,23 @@
 'use client';
 
+import { useAuth } from '@/components/auth/auth-context';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/hooks/use-toast';
+import {
+  CANCEL_BOOKING_MUTATION,
+  CancelBookingData,
+  CancelBookingVariables,
+  MY_BOOKINGS_QUERY,
+  MyBookingsData,
+  MyBookingsVariables,
+} from '@/lib/graphql/operations';
 import { getIconByName } from '@/lib/mock-data';
 import { Booking } from '@/types/booking';
+import { useMutation } from '@apollo/client/react';
 import { motion } from 'framer-motion';
-import { Calendar, Car, Clock, MapPin, Star, User, X } from 'lucide-react';
+import { Calendar, Car, Clock, Loader2, MapPin, Star, User, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 
 interface BookingDetailsProps {
   booking: Booking;
@@ -12,6 +25,61 @@ interface BookingDetailsProps {
 }
 
 export function BookingDetails({ booking, onClose }: BookingDetailsProps) {
+  const { user } = useAuth();
+  const router = useRouter();
+  const { toast } = useToast();
+  const [canceling, setCanceling] = useState(false);
+  const [cancelBooking] = useMutation<CancelBookingData, CancelBookingVariables>(CANCEL_BOOKING_MUTATION);
+
+  const handleBookRoute = () => {
+    const params = new URLSearchParams({
+      from: booking.from_location,
+      to: booking.to_location,
+    });
+    onClose();
+    router.push(`/results?${params.toString()}`);
+  };
+
+  const handleCancel = async () => {
+    if (!user?.id || canceling) return;
+    setCanceling(true);
+    try {
+      await cancelBooking({
+        variables: { bookingId: booking.id },
+        update(cache, result) {
+          const updated = result.data?.cancelBooking;
+          if (!updated) return;
+          const existing = cache.readQuery<MyBookingsData, MyBookingsVariables>({
+            query: MY_BOOKINGS_QUERY,
+            variables: { userId: user.id },
+          });
+          if (existing?.bookings) {
+            cache.writeQuery<MyBookingsData, MyBookingsVariables>({
+              query: MY_BOOKINGS_QUERY,
+              variables: { userId: user.id },
+              data: {
+                bookings: existing.bookings.map((b) => (b.id === updated.id ? updated : b)),
+              },
+            });
+          }
+        },
+      });
+      toast({
+        title: 'Booking canceled',
+        description: 'Your scheduled ride has been canceled.',
+      });
+      onClose();
+    } catch {
+      toast({
+        title: 'Could not cancel booking',
+        description: 'Please try again in a moment.',
+        variant: 'destructive',
+      });
+    } finally {
+      setCanceling(false);
+    }
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -30,7 +98,7 @@ export function BookingDetails({ booking, onClose }: BookingDetailsProps) {
       >
         <div className="flex items-center justify-between p-4 border-b">
           <div className="flex items-center space-x-2">
-            {getIconByName(['uber', 'ola'].includes((booking.service || '').toLowerCase()) ? 'car-front' : (booking.service || '').toLowerCase())}
+            {getIconByName(booking.service)}
             <h2 className="text-lg font-semibold capitalize">
               {booking.service} {booking.ride_type} {booking.status === 'scheduled' ? 'Booking' : 'Ride'}
             </h2>
@@ -83,7 +151,7 @@ export function BookingDetails({ booking, onClose }: BookingDetailsProps) {
                 <div className="text-sm text-muted-foreground">Ride Info</div>
                 <div className="flex items-center space-x-4">
                   <div className="flex items-center space-x-2">
-                    {getIconByName(['uber', 'ola'].includes((booking.service || '').toLowerCase()) ? 'car-front' : (booking.service || '').toLowerCase())}
+                    {getIconByName(booking.service)}
                     <span>{booking.distance} km</span>
                   </div>
                   <div className="flex items-center space-x-2">
@@ -133,13 +201,25 @@ export function BookingDetails({ booking, onClose }: BookingDetailsProps) {
               </div>
               <div className="space-x-2">
                 {booking.status === 'scheduled' && (
-                  <Button variant="destructive" size="sm">Cancel Booking</Button>
+                  <Button variant="destructive" size="sm" disabled={canceling} onClick={handleCancel}>
+                    {canceling ? (
+                      <span className="flex items-center gap-1.5">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Canceling...
+                      </span>
+                    ) : (
+                      'Cancel Booking'
+                    )}
+                  </Button>
                 )}
                 {booking.status === 'completed' && (
-                  <Button variant="outline" size="sm">Book Again</Button>
+                  <Button variant="outline" size="sm" onClick={handleBookRoute}>
+                    Book Again
+                  </Button>
                 )}
                 {booking.status === 'canceled' && (
-                  <Button size="sm">Rebook</Button>
+                  <Button size="sm" onClick={handleBookRoute}>
+                    Rebook
+                  </Button>
                 )}
               </div>
             </div>

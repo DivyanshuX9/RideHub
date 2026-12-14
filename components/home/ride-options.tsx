@@ -4,41 +4,49 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { motion } from 'framer-motion';
 import { Bike, Bus, Car, Train, Zap } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 
 const rideTypes = [
   {
-    name: 'Car',
+    name: 'Car & Auto',
     icon: Car,
-    description: 'Private rides with comfort',
-    services: ['Uber', 'Ola', 'Lyft']
+    description: 'Private cabs & zero-commission autos',
+    services: ['Uber', 'Ola', 'Namma Yatri'],
+    filter: 'fastest',
   },
   {
     name: 'Bus',
     icon: Bus,
-    description: 'Economical public transport',
-    services: ['City Bus', 'Shuttle']
+    description: 'Economical city bus transit',
+    services: ['MTC', 'DTC', 'BMTC'],
+    filter: 'public',
   },
   {
-    name: 'Train',
+    name: 'Metro',
     icon: Train,
-    description: 'Fast metro & rail services',
-    services: ['Metro', 'Rail']
+    description: 'Fast urban metro & rail services',
+    services: ['CMRL', 'DMRC', 'Namma Metro'],
+    filter: 'public',
   },
   {
     name: 'Bike',
     icon: Bike,
     description: 'Quick two-wheeler rides',
-    services: ['Rapido', 'Bike Share']
+    services: ['Rapido', 'Bike Taxi'],
+    filter: 'eco',
   },
   {
-    name: 'Electric',
+    name: 'Eco & Transit',
     icon: Zap,
-    description: 'Eco-friendly options',
-    services: ['Electric Cars', 'E-Bikes']
-  }
+    description: 'Low-emission ride & transit options',
+    services: ['Metro', 'Bus', 'Bike'],
+    filter: 'eco',
+  },
 ];
 
 export function RideOptions() {
+  const router = useRouter();
+
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 md:gap-6">
       {rideTypes.map((type, index) => (
@@ -61,15 +69,18 @@ export function RideOptions() {
 
               <h3 className="font-semibold text-lg mb-2">{type.name}</h3>
 
-              <p className="text-sm text-muted-foreground mb-4">
-                {type.description}
-              </p>
+              <p className="text-sm text-muted-foreground mb-4">{type.description}</p>
 
               <div className="text-xs text-muted-foreground mb-4">
                 {type.services.join(' • ')}
               </div>
 
-              <Button variant="outline" size="sm" className="w-full mt-auto">
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full mt-auto"
+                onClick={() => router.push(`/results?filter=${encodeURIComponent(type.filter)}`)}
+              >
                 View Options
               </Button>
             </CardContent>

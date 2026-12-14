@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { AnimatePresence, motion } from "framer-motion";
 import { Car, User, Zap } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 type Mode = "select" | "login" | "signup";
 
@@ -32,26 +32,64 @@ function AuthPageInner() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const exchangedCodeRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const go = (path: string) => router.push(path);
 
-  // Handle Google OAuth callback
+  // Handle Google OAuth callback (single-use oauth_code exchange + OAuth errors)
   useEffect(() => {
-    const gId = searchParams.get("google_id");
-    const gUsername = searchParams.get("google_username");
-    const gToken = searchParams.get("session_token");
-    if (gId && gUsername && gToken) {
-      loginWithGoogle(gId, gUsername, gToken);
-      router.replace("/profile");
+    const oauthCode = searchParams.get("oauth_code");
+    if (oauthCode && exchangedCodeRef.current !== oauthCode) {
+      exchangedCodeRef.current = oauthCode;
+      setLoading(true);
+      setError(null);
+
+      (async () => {
+        try {
+          const res = await fetch(`${API}/auth/exchange`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: oauthCode }),
+          });
+          if (!res.ok) {
+            throw new Error("OAuth code exchange failed");
+          }
+          const data = await res.json();
+          if (isMountedRef.current && data?.id && data?.username && data?.session_token) {
+            loginWithGoogle(data.id, data.username, data.session_token);
+            router.replace("/profile");
+          }
+        } catch {
+          if (isMountedRef.current) {
+            setError("Google login session expired or invalid. Please try again.");
+          }
+        } finally {
+          if (isMountedRef.current) setLoading(false);
+        }
+      })();
+      return;
     }
 
-    const error = searchParams.get("error");
-    if (error === "google_not_configured") {
+    const oauthError = searchParams.get("error");
+    if (oauthError === "google_not_configured") {
       setError("Google login is not configured for this local environment.");
-    } else if (error === "oauth_denied") {
+    } else if (oauthError === "oauth_denied") {
       setError("Google login was cancelled.");
-    } else if (error === "oauth_failed") {
+    } else if (oauthError === "invalid_state") {
+      setError("Google login session expired or had an invalid state. Please try again.");
+    } else if (oauthError === "oauth_failed") {
       setError("Google login failed. Please try again.");
+    } else if (oauthError) {
+      setError("Authentication failed. Please try again.");
     }
   }, [searchParams, loginWithGoogle, router]);
 
@@ -74,7 +112,7 @@ function AuthPageInner() {
       if (!ok) setError("Invalid username or password");
     } else {
       ok = await signup(username, password);
-      if (!ok) setError("Username already taken.");
+      if (!ok) setError("Could not create account. Use 3-50 valid characters and an 8+ character password.");
     }
     setLoading(false);
     if (ok) go("/");
@@ -107,7 +145,7 @@ function AuthPageInner() {
                     </p>
                   )}
                   {/* Google */}
-                  <Button variant="outline" className="w-full" onClick={handleGoogleLogin}>
+                  <Button variant="outline" className="w-full" onClick={handleGoogleLogin} disabled={loading}>
                     <GoogleIcon /> Continue with Google
                   </Button>
 
@@ -172,29 +210,19 @@ function AuthPageInner() {
                 </CardHeader>
                 <CardContent>
                   <form onSubmit={handleSubmit} className="space-y-4">
-                    {mode === "signup" && (
-                      <Input
-                        placeholder="Username"
-                        value={username}
-                        onChange={e => setUsername(e.target.value)}
-                        required
-                        autoFocus
-                      />
-                    )}
-                    {mode === "login" && (
-                      <Input
-                        placeholder="Username"
-                        value={username}
-                        onChange={e => setUsername(e.target.value)}
-                        required
-                        autoFocus
-                      />
-                    )}
+                    <Input
+                      placeholder="Username"
+                      value={username}
+                      onChange={e => setUsername(e.target.value)}
+                      required
+                      autoFocus
+                    />
                     <Input
                       type="password"
-                      placeholder="Password"
+                      placeholder={mode === "signup" ? "Password (min 8 characters)" : "Password"}
                       value={password}
                       onChange={e => setPassword(e.target.value)}
+                      minLength={mode === "signup" ? 8 : 1}
                       required
                     />
                     {error && <p className="text-sm text-destructive">{error}</p>}

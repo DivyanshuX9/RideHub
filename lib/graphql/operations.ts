@@ -18,9 +18,15 @@ export interface GraphQLRideOption {
   distance: number;
   ecoFriendly: boolean;
   isPublic: boolean;
+  operator: string;
+  isEstimate: boolean;
+  fareNote: string;
+  redirectUrl: string;
+  redirectLabel: string;
 }
 
 export interface GraphQLBooking {
+  __typename?: 'BookingType';
   id: string;
   userId: string;
   fromLocation: string;
@@ -78,6 +84,14 @@ export interface CreateBookingData {
   createBooking: GraphQLBooking;
 }
 
+export interface CancelBookingVariables {
+  bookingId: string;
+}
+
+export interface CancelBookingData {
+  cancelBooking: GraphQLBooking;
+}
+
 export const TRIP_SEARCH_QUERY = gql`
   query TripSearch($input: TripSearchInput!, $includePolyline: Boolean!) {
     tripSearch(input: $input) {
@@ -97,6 +111,11 @@ export const TRIP_SEARCH_QUERY = gql`
         distance
         ecoFriendly
         isPublic
+        operator
+        isEstimate
+        fareNote
+        redirectUrl
+        redirectLabel
       }
     }
   }
@@ -122,6 +141,23 @@ export const MY_BOOKINGS_QUERY = gql`
 export const CREATE_BOOKING_MUTATION = gql`
   mutation CreateBooking($input: CreateBookingInput!) {
     createBooking(input: $input) {
+      id
+      userId
+      fromLocation
+      toLocation
+      service
+      rideType
+      price
+      distance
+      duration
+      status
+    }
+  }
+`;
+
+export const CANCEL_BOOKING_MUTATION = gql`
+  mutation CancelBooking($bookingId: String!) {
+    cancelBooking(bookingId: $bookingId) {
       id
       userId
       fromLocation

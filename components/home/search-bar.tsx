@@ -1,38 +1,38 @@
 'use client';
 
-import { OlaLogo } from '@/components/logos/OlaLogo';
-import { RapidoLogo } from '@/components/logos/RapidoLogo';
-import { UberLogo } from '@/components/logos/UberLogo';
 import { Button } from '@/components/ui/button';
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
-    Popover,
-    PopoverContent,
-    PopoverTrigger
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
 } from '@/components/ui/popover';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
-    Tooltip,
-    TooltipContent,
-    TooltipProvider,
-    TooltipTrigger
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { getRideRecommendations } from '@/lib/mock-data';
-import { RideRecommendation } from '@/types/location';
 import { NominatimResult, reverseGeocode, useNominatim } from '@/hooks/use-nominatim';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Bike, Bus, Calendar, CarFront, Clock, Loader2, LocateFixed, MapPin, Train, Zap } from 'lucide-react';
+import { ArrowRight, Calendar, Clock, Loader2, LocateFixed, MapPin } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 
-interface LatLon { lat: string; lon: string; }
+interface LatLon {
+  lat: string;
+  lon: string;
+}
 
-// Reusable suggestion dropdown
 function LocationSuggestions({
-  show, loading, results, onSelect,
+  show,
+  loading,
+  results,
+  onSelect,
 }: {
   show: boolean;
   loading: boolean;
@@ -60,7 +60,10 @@ function LocationSuggestions({
               <div
                 key={r.place_id}
                 className="px-3 py-2 text-sm rounded-md hover:bg-accent cursor-pointer flex items-start gap-2"
-                onMouseDown={(e) => { e.preventDefault(); onSelect(r); }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onSelect(r);
+                }}
               >
                 <MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0 text-muted-foreground" />
                 <span className="line-clamp-2">{r.display_name}</span>
@@ -76,6 +79,10 @@ function LocationSuggestions({
 export function SearchBar({
   fromValue,
   toValue,
+  fromLat,
+  fromLon,
+  toLat,
+  toLon,
   rideType: rideTypeProp,
   setRideType: setRideTypeProp,
   date: dateProp,
@@ -86,6 +93,10 @@ export function SearchBar({
 }: {
   fromValue?: string;
   toValue?: string;
+  fromLat?: string;
+  fromLon?: string;
+  toLat?: string;
+  toLon?: string;
   rideType?: string;
   setRideType?: (v: string) => void;
   date?: Date;
@@ -97,13 +108,14 @@ export function SearchBar({
   const router = useRouter();
   const [from, setFrom] = useState(fromValue || '');
   const [to, setTo] = useState(toValue || '');
-  const [fromCoords, setFromCoords] = useState<LatLon | null>(null);
-  const [toCoords, setToCoords] = useState<LatLon | null>(null);
+  const [fromCoords, setFromCoords] = useState<LatLon | null>(
+    fromLat && fromLon ? { lat: fromLat, lon: fromLon } : null
+  );
+  const [toCoords, setToCoords] = useState<LatLon | null>(
+    toLat && toLon ? { lat: toLat, lon: toLon } : null
+  );
   const [date, setDate] = useState<Date | undefined>(dateProp || new Date());
   const [rideType, setRideType] = useState(rideTypeProp || 'now');
-  const [recommendations, setRecommendations] = useState<RideRecommendation[]>([]);
-  const [showRecommendations, setShowRecommendations] = useState(false);
-  const [hasSubmitted, setHasSubmitted] = useState(false);
   const [time, setTime] = useState<string>(timeProp || '');
   const [fromFocused, setFromFocused] = useState(false);
   const [toFocused, setToFocused] = useState(false);
@@ -125,8 +137,23 @@ export function SearchBar({
   const { results: fromResults, loading: fromLoading } = useNominatim(from, fromFocused, userCoords);
   const { results: toResults, loading: toLoading } = useNominatim(to, toFocused, userCoords);
 
-  useEffect(() => { if (fromValue !== undefined) setFrom(fromValue); }, [fromValue]);
-  useEffect(() => { if (toValue !== undefined) setTo(toValue); }, [toValue]);
+  useEffect(() => {
+    if (fromValue !== undefined) setFrom(fromValue);
+    if (fromLat && fromLon) {
+      setFromCoords({ lat: fromLat, lon: fromLon });
+    } else if (fromValue !== undefined) {
+      setFromCoords(null);
+    }
+  }, [fromValue, fromLat, fromLon]);
+
+  useEffect(() => {
+    if (toValue !== undefined) setTo(toValue);
+    if (toLat && toLon) {
+      setToCoords({ lat: toLat, lon: toLon });
+    } else if (toValue !== undefined) {
+      setToCoords(null);
+    }
+  }, [toValue, toLat, toLon]);
 
   const rideTypeVal = rideTypeProp !== undefined ? rideTypeProp : rideType;
   const dateVal = dateProp !== undefined ? dateProp : date;
@@ -137,11 +164,10 @@ export function SearchBar({
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!from || !to) return;
-    setHasSubmitted(true);
-    setRecommendations(getRideRecommendations(from, to));
-    setShowRecommendations(true);
-    if (onSearch) onSearch(from, to);
+    const trimmedFrom = from.trim();
+    const trimmedTo = to.trim();
+    if (!trimmedFrom || !trimmedTo) return;
+    if (onSearch) onSearch(trimmedFrom, trimmedTo);
 
     // If user typed on PC and pressed Enter without clicking suggestion:
     let resolvedFromCoords = fromCoords;
@@ -155,10 +181,10 @@ export function SearchBar({
     }
 
     const params = new URLSearchParams({
-      from,
-      to,
+      from: trimmedFrom,
+      to: trimmedTo,
       ...(resolvedFromCoords ? { fromLat: resolvedFromCoords.lat, fromLon: resolvedFromCoords.lon } : {}),
-      ...(resolvedToCoords   ? { toLat:   resolvedToCoords.lat,   toLon:   resolvedToCoords.lon   } : {}),
+      ...(resolvedToCoords ? { toLat: resolvedToCoords.lat, toLon: resolvedToCoords.lon } : {}),
     });
     router.push(`/results?${params.toString()}`);
   };
@@ -180,26 +206,20 @@ export function SearchBar({
     setLocatingFrom(true);
     navigator.geolocation.getCurrentPosition(
       async ({ coords }) => {
-        const name = await reverseGeocode(coords.latitude, coords.longitude);
-        setFrom(name);
-        setFromCoords({ lat: String(coords.latitude), lon: String(coords.longitude) });
-        setLocatingFrom(false);
+        try {
+          const name = await reverseGeocode(coords.latitude, coords.longitude);
+          setFrom(name);
+          setFromCoords({ lat: String(coords.latitude), lon: String(coords.longitude) });
+        } catch {
+          const fallback = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
+          setFrom(fallback);
+          setFromCoords({ lat: String(coords.latitude), lon: String(coords.longitude) });
+        } finally {
+          setLocatingFrom(false);
+        }
       },
       () => setLocatingFrom(false)
     );
-  };
-
-  const getIconByName = (iconName: string): JSX.Element => {
-    switch (iconName) {
-      case 'uber':   return <UberLogo className="h-10 w-10" />;
-      case 'ola':    return <OlaLogo className="h-14 w-14" />;
-      case 'rapido': return <RapidoLogo className="h-9 w-9" />;
-      case 'train':  return <Train className="h-10 w-10" />;
-      case 'bus':    return <Bus className="h-10 w-10" />;
-      case 'bike':   return <Bike className="h-8 w-8" />;
-      case 'zap':    return <Zap className="h-8 w-8" />;
-      default:       return <CarFront className="h-8 w-8" />;
-    }
   };
 
   return (
@@ -212,7 +232,6 @@ export function SearchBar({
         <CardContent className="p-6">
           <form onSubmit={handleSearch}>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
               {/* FROM */}
               <div className="relative">
                 <div className="relative flex items-center">
@@ -221,7 +240,10 @@ export function SearchBar({
                     placeholder="From where?"
                     className="pl-10 pr-10"
                     value={from}
-                    onChange={(e) => { setFrom(e.target.value); setFromCoords(null); }}
+                    onChange={(e) => {
+                      setFrom(e.target.value);
+                      setFromCoords(null);
+                    }}
                     onFocus={() => setFromFocused(true)}
                     onBlur={() => setTimeout(() => setFromFocused(false), 150)}
                   />
@@ -263,13 +285,21 @@ export function SearchBar({
                       <div className="p-1 max-h-56 overflow-y-auto">
                         <div
                           className="px-3 py-2 text-sm rounded-md hover:bg-accent cursor-pointer flex items-center gap-2 border-b border-border mb-1"
-                          onMouseDown={(e) => { e.preventDefault(); handleCurrentLocation(); setFromFocused(false); }}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleCurrentLocation();
+                            setFromFocused(false);
+                          }}
                         >
-                          {locatingFrom ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> : <LocateFixed className="h-3.5 w-3.5 text-primary" />}
+                          {locatingFrom ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                          ) : (
+                            <LocateFixed className="h-3.5 w-3.5 text-primary" />
+                          )}
                           <span className="font-medium text-primary">My location</span>
                         </div>
-                        {from.length >= 3 && (
-                          fromLoading ? (
+                        {from.trim().length >= 2 &&
+                          (fromLoading ? (
                             <div className="flex items-center gap-2 px-3 py-3 text-sm text-muted-foreground">
                               <Loader2 className="h-4 w-4 animate-spin" /> Searching...
                             </div>
@@ -280,14 +310,16 @@ export function SearchBar({
                               <div
                                 key={r.place_id}
                                 className="px-3 py-2 text-sm rounded-md hover:bg-accent cursor-pointer flex items-start gap-2"
-                                onMouseDown={(e) => { e.preventDefault(); pickFrom(r); }}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  pickFrom(r);
+                                }}
                               >
                                 <MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0 text-muted-foreground" />
                                 <span className="line-clamp-2">{r.display_name}</span>
                               </div>
                             ))
-                          )
-                        )}
+                          ))}
                       </div>
                     </motion.div>
                   </AnimatePresence>
@@ -302,13 +334,16 @@ export function SearchBar({
                     placeholder="Where to?"
                     className="pl-10"
                     value={to}
-                    onChange={(e) => { setTo(e.target.value); setToCoords(null); }}
+                    onChange={(e) => {
+                      setTo(e.target.value);
+                      setToCoords(null);
+                    }}
                     onFocus={() => setToFocused(true)}
                     onBlur={() => setTimeout(() => setToFocused(false), 150)}
                   />
                 </div>
                 <LocationSuggestions
-                  show={toFocused && to.length >= 3}
+                  show={toFocused && to.trim().length >= 2}
                   loading={toLoading}
                   results={toResults}
                   onSelect={pickTo}
@@ -321,9 +356,17 @@ export function SearchBar({
                   <Popover>
                     <PopoverTrigger asChild>
                       <Button variant="outline" className="w-full justify-start text-left font-normal">
-                        {rideTypeVal === 'now'
-                          ? <><Clock className="mr-2 h-4 w-4" /><span>Now</span></>
-                          : <><Calendar className="mr-2 h-4 w-4" /><span>{dateVal ? dateVal.toLocaleDateString() : 'Select date'}</span></>}
+                        {rideTypeVal === 'now' ? (
+                          <>
+                            <Clock className="mr-2 h-4 w-4" />
+                            <span>Now</span>
+                          </>
+                        ) : (
+                          <>
+                            <Calendar className="mr-2 h-4 w-4" />
+                            <span>{dateVal ? dateVal.toLocaleDateString() : 'Select date'}</span>
+                          </>
+                        )}
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-4" align="end">
@@ -349,7 +392,8 @@ export function SearchBar({
                             <div className="mt-2">
                               <Label htmlFor="schedule-time">Select time</Label>
                               <input
-                                id="schedule-time" type="time"
+                                id="schedule-time"
+                                type="time"
                                 className="mt-1 block w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:border-primary focus:outline-none"
                                 value={timeVal}
                                 onChange={(e) => setTimeVal(e.target.value)}
@@ -357,7 +401,9 @@ export function SearchBar({
                             </div>
                             {dateVal && timeVal && (
                               <div className="mt-2 text-sm font-medium text-primary">
-                                {`${dateVal.getDate().toString().padStart(2, '0')}/${(dateVal.getMonth() + 1).toString().padStart(2, '0')}/${dateVal.getFullYear()} | ${(() => {
+                                {`${dateVal.getDate().toString().padStart(2, '0')}/${(dateVal.getMonth() + 1)
+                                  .toString()
+                                  .padStart(2, '0')}/${dateVal.getFullYear()} | ${(() => {
                                   const [h, m] = timeVal.split(':');
                                   let hour = parseInt(h, 10);
                                   const ampm = hour >= 12 ? 'pm' : 'am';
@@ -373,51 +419,13 @@ export function SearchBar({
                   </Popover>
                 </div>
 
-                <Button type="submit" disabled={!from || !to} className="shrink-0 px-4">
+                <Button type="submit" disabled={!from.trim() || !to.trim()} className="shrink-0 px-4">
                   <ArrowRight className="h-4 w-4 mr-2" />
                   Search
                 </Button>
               </div>
             </div>
           </form>
-
-          <AnimatePresence>
-            {hasSubmitted && showRecommendations && recommendations.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="mt-4 pt-4 border-t"
-              >
-                <div className="text-sm font-medium mb-2">Available Rides:</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-                  {recommendations.map((rec, index) => (
-                    <motion.div
-                      key={`${rec.service}-${rec.type}`}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: index * 0.1 }}
-                    >
-                      <Card className="hover:bg-accent/50 cursor-pointer transition-colors">
-                        <CardContent className="p-3">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center space-x-2">
-                              {getIconByName(rec.service)}
-                              <div>
-                                <div className="font-medium capitalize">{rec.service} {rec.type}</div>
-                                <div className="text-xs text-muted-foreground">{rec.estimatedTime} min • {rec.distance} km</div>
-                              </div>
-                            </div>
-                            <div className="font-medium">₹{rec.estimatedPrice.toFixed(2)}</div>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    </motion.div>
-                  ))}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
         </CardContent>
       </Card>
     </motion.div>

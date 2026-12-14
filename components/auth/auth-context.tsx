@@ -1,6 +1,7 @@
 "use client";
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import API from "@/lib/api";
+import { apolloClient } from "@/lib/apollo-client";
 
 const STORAGE_KEY = "ridehub_user";
 const GUEST_KEY = "ridehub_guest";
@@ -19,7 +20,7 @@ interface AuthContextType {
   signup: (username: string, password: string) => Promise<boolean>;
   loginAsGuest: () => void;
   loginWithGoogle: (id: string, username: string, sessionToken: string) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -43,10 +44,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const handle = (e: StorageEvent) => {
-      if (e.key === null) { setUser(null); setIsGuest(false); return; }
+      if (e.key === null) {
+        setUser(null);
+        setIsGuest(false);
+        void apolloClient.clearStore().catch(() => {});
+        return;
+      }
       if (e.key === STORAGE_KEY) {
-        if (!e.newValue) { setUser(null); return; }
-        try { setUser(JSON.parse(e.newValue)); } catch { setUser(null); }
+        void apolloClient.clearStore().catch(() => {});
+        if (!e.newValue) {
+          setUser(null);
+          return;
+        }
+        try {
+          setUser(JSON.parse(e.newValue));
+        } catch {
+          setUser(null);
+        }
       }
       if (e.key === GUEST_KEY) setIsGuest(e.newValue === "1");
     };
@@ -54,62 +68,86 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener("storage", handle);
   }, []);
 
-  const persist = (u: User) => {
+  const persist = useCallback((u: User) => {
     setUser(u);
     setIsGuest(false);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
     localStorage.removeItem(GUEST_KEY);
-  };
+  }, []);
 
-  const login = async (username: string, password: string) => {
+  const login = useCallback(async (username: string, password: string) => {
     try {
       const res = await fetch(`${API}/auth/login`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
       if (!res.ok) return false;
       const data = await res.json();
+      await apolloClient.clearStore().catch(() => {});
       persist({ id: data.id, username: data.username, sessionToken: data.session_token });
       return true;
-    } catch { return false; }
-  };
+    } catch {
+      return false;
+    }
+  }, [persist]);
 
-  const signup = async (username: string, password: string) => {
+  const signup = useCallback(async (username: string, password: string) => {
     try {
       const res = await fetch(`${API}/auth/signup`, {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
       if (!res.ok) return false;
       const data = await res.json();
+      await apolloClient.clearStore().catch(() => {});
       persist({ id: data.id, username: data.username, sessionToken: data.session_token });
       return true;
-    } catch { return false; }
-  };
+    } catch {
+      return false;
+    }
+  }, [persist]);
 
-  const loginAsGuest = () => {
+  const loginAsGuest = useCallback(() => {
     const guest: User = { id: "guest", username: "Guest", sessionToken: "" };
+    void apolloClient.clearStore().catch(() => {});
     setUser(guest);
     setIsGuest(true);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(guest));
     localStorage.setItem(GUEST_KEY, "1");
-  };
+  }, []);
 
-  const loginWithGoogle = (id: string, username: string, sessionToken: string) => {
+  const loginWithGoogle = useCallback((id: string, username: string, sessionToken: string) => {
+    void apolloClient.clearStore().catch(() => {});
     persist({ id, username, sessionToken });
-  };
+  }, [persist]);
 
-  const logout = () => {
+  const logout = useCallback(async () => {
+    try {
+      await fetch(`${API}/auth/logout`, {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch {
+      // Clear client state even if backend logout request fails
+    }
     setUser(null);
     setIsGuest(false);
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(GUEST_KEY);
-  };
+    await apolloClient.clearStore().catch(() => {});
+  }, []);
+
+  const value = useMemo(
+    () => ({ user, isGuest, hydrated, login, signup, loginAsGuest, loginWithGoogle, logout }),
+    [user, isGuest, hydrated, login, signup, loginAsGuest, loginWithGoogle, logout]
+  );
 
   return (
-    <AuthContext.Provider value={{ user, isGuest, hydrated, login, signup, loginAsGuest, loginWithGoogle, logout }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

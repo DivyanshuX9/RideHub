@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import API from '@/lib/api';
 
 export interface NominatimResult {
   place_id: number;
@@ -14,59 +15,112 @@ export function useNominatim(query: string, enabled = true, userCoords?: { lat: 
   const [loading, setLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
+
+  const userLat = userCoords?.lat;
+  const userLon = userCoords?.lon;
 
   useEffect(() => {
-    if (!enabled || query.trim().length < 3) {
+    const trimmed = query.trim();
+    const currentReqId = ++requestIdRef.current;
+
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+
+    if (!enabled || trimmed.length < 2) {
       setResults([]);
+      setLoading(false);
       return;
     }
 
-    if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
-      if (abortRef.current) abortRef.current.abort();
-      abortRef.current = new AbortController();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       setLoading(true);
       try {
-        // Bias results toward user's location when available
-        const proximityParam = userCoords
-          ? `&lat=${userCoords.lat}&lon=${userCoords.lon}`
-          : '';
-        const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&addressdetails=0&limit=10${proximityParam}`;
-        const res = await fetch(url, {
-          signal: abortRef.current.signal,
-          headers: { 'Accept-Language': 'en' },
+        const hasCoords =
+          typeof userLat === 'number' &&
+          typeof userLon === 'number' &&
+          Number.isFinite(userLat) &&
+          Number.isFinite(userLon);
+        const params = new URLSearchParams({
+          q: trimmed,
+          limit: '10',
         });
-        let data: NominatimResult[] = await res.json();
-        // Sort by distance to user if coords available
-        if (userCoords && data.length > 1) {
-          data = data.sort((a, b) => {
-            const distA = Math.hypot(parseFloat(a.lat) - userCoords.lat, parseFloat(a.lon) - userCoords.lon);
-            const distB = Math.hypot(parseFloat(b.lat) - userCoords.lat, parseFloat(b.lon) - userCoords.lon);
-            return distA - distB;
-          }).slice(0, 6);
+        if (hasCoords) {
+          params.set('lat', String(userLat));
+          params.set('lon', String(userLon));
         }
-        setResults(data);
-      } catch (e: any) {
-        if (e.name !== 'AbortError') setResults([]);
+
+        const res = await fetch(`${API}/geocode/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`Geocode search failed with status ${res.status}`);
+        }
+        const payload = await res.json();
+        let data: NominatimResult[] = Array.isArray(payload) ? payload : [];
+
+        // Sort by distance to user if coords available
+        if (hasCoords && data.length > 1) {
+          data = [...data]
+            .sort((a, b) => {
+              const distA = Math.hypot(parseFloat(a.lat) - userLat!, parseFloat(a.lon) - userLon!);
+              const distB = Math.hypot(parseFloat(b.lat) - userLat!, parseFloat(b.lon) - userLon!);
+              return distA - distB;
+            })
+            .slice(0, 6);
+        }
+
+        if (requestIdRef.current === currentReqId && !controller.signal.aborted) {
+          setResults(data);
+        }
+      } catch (e: unknown) {
+        const isAbort = e instanceof DOMException && e.name === 'AbortError';
+        if (!isAbort && requestIdRef.current === currentReqId) {
+          setResults([]);
+        }
       } finally {
-        setLoading(false);
+        if (requestIdRef.current === currentReqId) {
+          setLoading(false);
+        }
       }
-    }, 400);
+    }, 350);
 
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
     };
-  }, [query, enabled, userCoords?.lat, userCoords?.lon]);
+  }, [query, enabled, userLat, userLon]);
 
   return { results, loading };
 }
 
-export async function reverseGeocode(lat: number, lon: number): Promise<string> {
-  const res = await fetch(
-    `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`,
-    { headers: { 'Accept-Language': 'en' } }
-  );
-  const data = await res.json();
-  return data.display_name ?? `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+export async function reverseGeocode(lat: number, lon: number, signal?: AbortSignal): Promise<string> {
+  const fallback = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  try {
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lon: String(lon),
+    });
+    const res = await fetch(`${API}/geocode/reverse?${params.toString()}`, { signal });
+    if (!res.ok) return fallback;
+    const data = await res.json();
+    return data?.display_name || fallback;
+  } catch {
+    return fallback;
+  }
 }

@@ -45,7 +45,7 @@ export const metadata: Metadata = {
       'Compare real-time fares and ETAs across Uber, Ola, Rapido, Metro, and public transit in one app.',
     images: [
       {
-        url: '/og-image.png',
+        url: '/images/pexels-photo-city.jpeg',
         width: 1200,
         height: 630,
         alt: 'RideHub Urban Mobility Aggregator',
@@ -56,7 +56,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'RideHub - One App, All Your Rides',
     description: 'Compare fares and ETAs across Uber, Ola, Rapido, and public transport in seconds.',
-    images: ['/og-image.png'],
+    images: ['/images/pexels-photo-city.jpeg'],
     creator: '@ridehub',
   },
   robots: {

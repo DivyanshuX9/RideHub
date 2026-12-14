@@ -29,6 +29,11 @@ const TRIP_SEARCH_DOC = gql`
         distance
         ecoFriendly
         isPublic
+        operator
+        isEstimate
+        fareNote
+        redirectUrl
+        redirectLabel
       }
     }
   }
@@ -68,10 +73,27 @@ const CREATE_BOOKING_DOC = gql`
   }
 `;
 
-test('GraphQL: operations.ts declares valid GraphQL documents with @include directive', () => {
+const CANCEL_BOOKING_DOC = gql`
+  mutation CancelBooking($bookingId: String!) {
+    cancelBooking(bookingId: $bookingId) {
+      id
+      userId
+      fromLocation
+      toLocation
+      service
+      rideType
+      price
+      distance
+      duration
+      status
+    }
+  }
+`;
+
+test('GraphQL: operations.ts declares valid GraphQL documents with @include directive and updated fields', () => {
   const opsSource = fs.readFileSync(path.join(projectRoot, 'lib', 'graphql', 'operations.ts'), 'utf-8');
   const matches = [...opsSource.matchAll(/gql`([\s\S]*?)`/g)];
-  assert.equal(matches.length, 3, 'Expected 3 GraphQL operations in lib/graphql/operations.ts');
+  assert.equal(matches.length, 4, 'Expected 4 GraphQL operations in lib/graphql/operations.ts');
 
   for (const [, queryText] of matches) {
     const ast = parse(queryText);
@@ -79,6 +101,9 @@ test('GraphQL: operations.ts declares valid GraphQL documents with @include dire
   }
 
   assert.ok(opsSource.includes('@include(if: $includePolyline)'), 'TripSearch must conditionally include polyline');
+  for (const field of ['operator', 'isEstimate', 'fareNote', 'redirectUrl', 'redirectLabel', 'cancelBooking']) {
+    assert.ok(opsSource.includes(field), `operations.ts must include ${field}`);
+  }
 });
 
 test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on createBooking', async () => {
@@ -112,6 +137,11 @@ test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on cre
                   distance: 16.4,
                   ecoFriendly: false,
                   isPublic: false,
+                  operator: 'Uber Go / UberX',
+                  isEstimate: true,
+                  fareNote: 'Estimated fare',
+                  redirectUrl: 'https://m.uber.com/ul/?action=setPickup',
+                  redirectLabel: 'Book on Uber',
                 },
               ],
             },
@@ -131,6 +161,24 @@ test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on cre
               __typename: 'BookingType',
               id: 'bk-900',
               ...input,
+            },
+          },
+        });
+      } else if (operation.operationName === 'CancelBooking') {
+        observer.next({
+          data: {
+            cancelBooking: {
+              __typename: 'BookingType',
+              id: operation.variables.bookingId,
+              userId: 'usr-1',
+              fromLocation: 'Chennai Central',
+              toLocation: 'Chennai Airport',
+              service: 'Uber',
+              rideType: 'UberX',
+              price: 226.8,
+              distance: 16.4,
+              duration: 28,
+              status: 'canceled',
             },
           },
         });
@@ -213,4 +261,12 @@ test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on cre
   const cachedBookings = client.readQuery({ query: MY_BOOKINGS_DOC, variables: { userId: 'usr-1' } });
   assert.equal(cachedBookings.bookings.length, 1);
   assert.equal(cachedBookings.bookings[0].id, 'bk-900');
+
+  // Verify cancelBooking mutation updates cached booking status
+  await client.mutate({
+    mutation: CANCEL_BOOKING_DOC,
+    variables: { bookingId: 'bk-900' },
+  });
+  const afterCancel = client.readQuery({ query: MY_BOOKINGS_DOC, variables: { userId: 'usr-1' } });
+  assert.equal(afterCancel.bookings[0].status, 'canceled');
 });

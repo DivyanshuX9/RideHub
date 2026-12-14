@@ -13,119 +13,64 @@ interface Props {
   toLat: string;
   toLon: string;
   polyline?: [number, number][];
+  tripLoading?: boolean;
 }
 
 const pinA = L.divIcon({
   html: `<div style="background:hsl(221,83%,53%);color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;box-shadow:0 2px 6px rgba(0,0,0,.35)">A</div>`,
-  className: '', iconSize: [28, 28], iconAnchor: [14, 28],
-});
-const pinB = L.divIcon({
-  html: `<div style="background:hsl(0,72%,51%);color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;box-shadow:0 2px 6px rgba(0,0,0,.35)">B</div>`,
-  className: '', iconSize: [28, 28], iconAnchor: [14, 28],
+  className: '',
+  iconSize: [28, 28],
+  iconAnchor: [14, 28],
 });
 
-async function geocode(query: string): Promise<[number, number]> {
+const pinB = L.divIcon({
+  html: `<div style="background:hsl(0,72%,51%);color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;box-shadow:0 2px 6px rgba(0,0,0,.35)">B</div>`,
+  className: '',
+  iconSize: [28, 28],
+  iconAnchor: [14, 28],
+});
+
+function parseCoordPair(latStr: string, lonStr: string): [number, number] | null {
+  if (!latStr || !lonStr) return null;
+  const lat = parseFloat(latStr);
+  const lon = parseFloat(lonStr);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  return [lat, lon];
+}
+
+async function geocodeViaBackend(query: string, signal?: AbortSignal): Promise<[number, number]> {
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=1`,
-      { headers: { 'Accept-Language': 'en' } }
-    );
-    const data = await res.json();
-    if (data?.[0]) return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
-  } catch { /* ignore */ }
+    const params = new URLSearchParams({ q: query, limit: '1' });
+    const res = await fetch(`${API}/geocode/search?${params.toString()}`, { signal });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data[0]) {
+        const lat = parseFloat(data[0].lat);
+        const lon = parseFloat(data[0].lon);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          return [lat, lon];
+        }
+      }
+    }
+  } catch {
+    // ignore abort or transient network failures
+  }
   return [20.5937, 78.9629];
 }
 
-// HERE Flexible Polyline Decoding Table
-const HERE_DECODING_TABLE = [
-  62, -1, -1, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -1,
-  -1, -1, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-  15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, 63,
-  -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
-  41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+// Last-resort OSRM degraded fallback hosts (public routed-car endpoints)
+const OSRM_BASE_URLS = [
+  'https://router.project-osrm.org/route/v1/driving',
+  'https://routing.openstreetmap.de/routed-car/route/v1/driving',
 ];
 
-function decodeFlexiblePolyline(encoded: string): [number, number][] {
-  const result: [number, number][] = [];
-  let index = 0;
-  const length = encoded.length;
-
-  function decodeUnsigned(): number | null {
-    let res = 0;
-    let shift = 0;
-    let readAny = false;
-    while (index < length) {
-      const charCode = encoded.charCodeAt(index++) - 45;
-      if (charCode < 0 || charCode >= HERE_DECODING_TABLE.length) return null;
-      const val = HERE_DECODING_TABLE[charCode];
-      if (val < 0) return null;
-      readAny = true;
-      res |= (val & 0x1f) << shift;
-      if ((val & 0x20) === 0) return res;
-      shift += 5;
-    }
-    return readAny ? res : null;
-  }
-
-  function toSigned(val: number): number {
-    return (val & 1) ? ~(val >> 1) : (val >> 1);
-  }
-
-  if (index >= length) return result;
-  const version = decodeUnsigned();
-  if (version !== 1) return result;
-
-  const headerVal = decodeUnsigned();
-  if (headerVal === null) return result;
-  const precision = headerVal & 15;
-  const thirdDim = (headerVal >> 4) & 7;
-  const factor = Math.pow(10, precision);
-  const decPlaces = Math.max(5, precision);
-  const rounder = Math.pow(10, decPlaces);
-
-  let lastLat = 0;
-  let lastLng = 0;
-
-  while (index < length) {
-    const rawLat = decodeUnsigned();
-    if (rawLat === null) break;
-    const rawLng = decodeUnsigned();
-    if (rawLng === null) break;
-    lastLat += toSigned(rawLat);
-    lastLng += toSigned(rawLng);
-    if (thirdDim) {
-      decodeUnsigned();
-    }
-    result.push([
-      Math.round((lastLat / factor) * rounder) / rounder,
-      Math.round((lastLng / factor) * rounder) / rounder,
-    ]);
-  }
-
-  return result;
-}
-
-// Client-side circuit breaker cooldown for rate-limited / exhausted providers
 const clientCooldowns: Record<string, number> = {};
 const CLIENT_COOLDOWN_MS = 60000;
 
-function isClientOnCooldown(provider: string): boolean {
-  return Date.now() < (clientCooldowns[provider] || 0);
+function isOsrmOnCooldown(): boolean {
+  return Date.now() < (clientCooldowns.osrm || 0);
 }
-
-function markClientExhausted(provider: string) {
-  clientCooldowns[provider] = Date.now() + CLIENT_COOLDOWN_MS;
-}
-
-function clearClientCooldown(provider: string) {
-  delete clientCooldowns[provider];
-}
-
-// OSRM hosts to try in order — fallback if one resets
-const OSRM_HOSTS = [
-  'https://router.project-osrm.org',
-  'https://routing.openstreetmap.de',
-];
 
 interface RouteResult {
   coords: [number, number][];
@@ -133,157 +78,75 @@ interface RouteResult {
   durationMin: number;
 }
 
-async function fetchTomTomClientRoute(posA: [number, number], posB: [number, number]): Promise<RouteResult | null> {
-  const tomtomKey = process.env.NEXT_PUBLIC_TOMTOM_API_KEY || '';
-  if (!tomtomKey || isClientOnCooldown('tomtom')) return null;
-
-  try {
-    const url = `https://api.tomtom.com/routing/1/calculateRoute/${posA[0]},${posA[1]}:${posB[0]},${posB[1]}/json?key=${tomtomKey}&traffic=false&travelMode=car`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-
-    if (res.ok) {
-      const data = await res.json();
-      const route = data?.routes?.[0];
-      if (route) {
-        const coords: [number, number][] = [];
-        for (const leg of route.legs || []) {
-          for (const pt of leg.points || []) {
-            coords.push([pt.latitude, pt.longitude]);
-          }
-        }
-        if (coords.length > 0) {
-          clearClientCooldown('tomtom');
-          return {
-            coords,
-            distanceKm: parseFloat(((route.summary?.lengthInMeters || 0) / 1000).toFixed(1)),
-            durationMin: Math.max(1, Math.round((route.summary?.travelTimeInSeconds || 0) / 60)),
-          };
-        }
-      }
-    } else if ([429, 403, 401, 402].includes(res.status)) {
-      markClientExhausted('tomtom');
-    }
-  } catch {
-    // TomTom network / timeout error
-  }
-  return null;
-}
-
-async function fetchHereClientRoute(posA: [number, number], posB: [number, number]): Promise<RouteResult | null> {
-  const hereKey = process.env.NEXT_PUBLIC_HERE_API_KEY || '';
-  if (!hereKey || isClientOnCooldown('here')) return null;
-
-  try {
-    const url = `https://router.hereapi.com/v8/routes?transportMode=car&origin=${posA[0]},${posA[1]}&destination=${posB[0]},${posB[1]}&return=summary,polyline&apiKey=${hereKey}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-
-    if (res.ok) {
-      const data = await res.json();
-      const route = data?.routes?.[0];
-      if (route?.sections?.length) {
-        let totalLength = 0;
-        let totalDuration = 0;
-        const coords: [number, number][] = [];
-        for (const s of route.sections) {
-          totalLength += s.summary?.length || 0;
-          totalDuration += s.summary?.duration || 0;
-          if (s.polyline) {
-            coords.push(...decodeFlexiblePolyline(s.polyline));
-          }
-        }
-        if (coords.length > 0) {
-          clearClientCooldown('here');
-          return {
-            coords,
-            distanceKm: parseFloat((totalLength / 1000).toFixed(1)),
-            durationMin: Math.max(1, Math.round(totalDuration / 60)),
-          };
-        }
-      }
-    } else if ([429, 403, 401, 402].includes(res.status)) {
-      markClientExhausted('here');
-    }
-  } catch {
-    // HERE network / timeout error
-  }
-  return null;
-}
-
-async function fetchOsrmClientRoute(posA: [number, number], posB: [number, number]): Promise<RouteResult | null> {
-  if (isClientOnCooldown('osrm')) return null;
+async function fetchOsrmFallbackRoute(
+  posA: [number, number],
+  posB: [number, number],
+  outerSignal?: AbortSignal
+): Promise<RouteResult | null> {
+  if (isOsrmOnCooldown()) return null;
 
   let allExhausted = true;
-  for (const host of OSRM_HOSTS) {
+  for (const baseUrl of OSRM_BASE_URLS) {
+    if (outerSignal?.aborted) return null;
+    const controller = new AbortController();
+    const onOuterAbort = () => controller.abort();
+    outerSignal?.addEventListener('abort', onOuterAbort);
+    const timer = setTimeout(() => controller.abort(), 8000);
+
     try {
-      const url =
-        `${host}/route/v1/driving/` +
-        `${posA[1]},${posA[0]};${posB[1]},${posB[0]}` +
-        `?overview=full&geometries=geojson`;
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const url = `${baseUrl}/${posA[1]},${posA[0]};${posB[1]},${posB[0]}?overview=full&geometries=geojson`;
       const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timer);
-
       if (res.ok) {
         const data = await res.json();
-        if (data.code === 'Ok' && data.routes?.[0]) {
+        if (data.code === 'Ok' && data.routes?.[0]?.geometry?.coordinates) {
           const route = data.routes[0];
           const coords: [number, number][] = route.geometry.coordinates.map(
             ([lon, lat]: [number, number]) => [lat, lon]
           );
-          clearClientCooldown('osrm');
+          delete clientCooldowns.osrm;
           return {
             coords,
             distanceKm: parseFloat((route.distance / 1000).toFixed(1)),
             durationMin: Math.max(1, Math.round(route.duration / 60)),
           };
         }
-      } else if (res.status === 429 || res.status === 503) {
-        continue;
-      } else {
+      } else if (res.status !== 429 && res.status !== 503) {
         allExhausted = false;
       }
     } catch {
-      continue;
+      // try next host
+    } finally {
+      clearTimeout(timer);
+      outerSignal?.removeEventListener('abort', onOuterAbort);
     }
   }
-  if (allExhausted) {
-    markClientExhausted('osrm');
+
+  if (allExhausted && !outerSignal?.aborted) {
+    clientCooldowns.osrm = Date.now() + CLIENT_COOLDOWN_MS;
   }
   return null;
-}
-
-function getClientRoutingOrder(): string[] {
-  const raw = process.env.NEXT_PUBLIC_ROUTING_PROVIDER_ORDER || 'tomtom,here,osrm';
-  const list = raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  for (const fb of ['tomtom', 'here', 'osrm']) {
-    if (!list.includes(fb)) list.push(fb);
-  }
-  return list;
 }
 
 async function fetchRoadRoute(
   posA: [number, number],
   posB: [number, number],
   fromName?: string,
-  toName?: string
+  toName?: string,
+  signal?: AbortSignal
 ): Promise<RouteResult | null> {
-  // 1. Try backend route API first (which has server-side TomTom / Google Maps keys)
+  // 1. Try backend route API (server-side cached routing chain)
   try {
     const res = await fetch(`${API}/route/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal,
       body: JSON.stringify({
-        from_lat: posA[0], from_lon: posA[1],
-        to_lat:   posB[0], to_lon:   posB[1],
-        from_name: fromName || '', to_name: toName || '',
+        from_lat: posA[0],
+        from_lon: posA[1],
+        to_lat: posB[0],
+        to_lon: posB[1],
+        from_name: fromName || '',
+        to_name: toName || '',
       }),
     });
     if (res.ok) {
@@ -297,48 +160,51 @@ async function fetchRoadRoute(
       }
     }
   } catch {
-    // backend unavailable — continue to client providers
+    if (signal?.aborted) return null;
   }
 
-  // 2. Client-side failover chain (TomTom -> HERE -> OSRM)
-  const order = getClientRoutingOrder();
-  for (const p of order) {
-    if (p === 'tomtom') {
-      const r = await fetchTomTomClientRoute(posA, posB);
-      if (r) return r;
-    } else if (p === 'here') {
-      const r = await fetchHereClientRoute(posA, posB);
-      if (r) return r;
-    } else if (p === 'osrm') {
-      const r = await fetchOsrmClientRoute(posA, posB);
-      if (r) return r;
-    }
-  }
-  return null;
+  // 2. Last-resort degraded OSRM fallback
+  return fetchOsrmFallbackRoute(posA, posB, signal);
 }
 
-export default function LeafletMap({ from, to, fromLat, fromLon, toLat, toLon, polyline }: Props) {
+function createSafePopupElement(label: string): HTMLElement {
+  const el = document.createElement('span');
+  el.textContent = label;
+  return el;
+}
+
+export default function LeafletMap({
+  from,
+  to,
+  fromLat,
+  fromLon,
+  toLat,
+  toLon,
+  polyline,
+  tripLoading = false,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
-    if (mapRef.current) { mapRef.current.remove(); mapRef.current = null; }
+    if (mapRef.current) {
+      mapRef.current.remove();
+      mapRef.current = null;
+    }
 
+    const controller = new AbortController();
     let cancelled = false;
-    const alive = () => !cancelled && containerRef.current !== null;
+    const alive = () => !cancelled && !controller.signal.aborted && containerRef.current !== null;
 
     async function init() {
-      const posA: [number, number] =
-        fromLat && fromLon
-          ? [parseFloat(fromLat), parseFloat(fromLon)]
-          : await geocode(from || 'India');
+      const parsedA = parseCoordPair(fromLat, fromLon);
+      const parsedB = parseCoordPair(toLat, toLon);
 
-      const posB: [number, number] =
-        toLat && toLon
-          ? [parseFloat(toLat), parseFloat(toLon)]
-          : await geocode(to || 'India');
+      const posA: [number, number] = parsedA ?? (await geocodeViaBackend(from || 'India', controller.signal));
+      if (!alive()) return;
 
+      const posB: [number, number] = parsedB ?? (await geocodeViaBackend(to || 'India', controller.signal));
       if (!alive()) return;
 
       const container = containerRef.current!;
@@ -350,26 +216,30 @@ export default function LeafletMap({ from, to, fromLat, fromLon, toLat, toLon, p
           '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       }).addTo(map);
 
-      L.marker(posA, { icon: pinA }).addTo(map).bindPopup(from);
-      L.marker(posB, { icon: pinB }).addTo(map).bindPopup(to);
+      L.marker(posA, { icon: pinA }).addTo(map).bindPopup(createSafePopupElement(from || 'Pickup'));
+      L.marker(posB, { icon: pinB }).addTo(map).bindPopup(createSafePopupElement(to || 'Dropoff'));
 
-      // 1. If backend provided route polyline (from Google Maps or OSRM), render it directly
+      // 1. If backend GraphQL tripSearch provided polyline, render it directly
       if (polyline && polyline.length >= 2) {
         L.polyline(polyline, { color: '#2563eb', weight: 5, opacity: 0.9 }).addTo(map);
         map.fitBounds(polyline, { padding: [50, 50] });
         return;
       }
 
-      // 2. Otherwise fetch road route as client/backend fallback
-      const route = await fetchRoadRoute(posA, posB, from, to);
+      // 2. Wait for tripSearch to finish before falling back to /route/
+      if (tripLoading) {
+        map.fitBounds([posA, posB], { padding: [60, 60] });
+        return;
+      }
 
+      // 3. Fallback to backend /route/ or degraded OSRM
+      const route = await fetchRoadRoute(posA, posB, from, to, controller.signal);
       if (!alive()) return;
 
-      if (route) {
+      if (route && route.coords.length >= 2) {
         L.polyline(route.coords, { color: '#2563eb', weight: 5, opacity: 0.9 }).addTo(map);
         map.fitBounds(route.coords, { padding: [50, 50] });
       } else {
-        // 3. Straight dashed connection fallback
         L.polyline([posA, posB], { color: '#2563eb', weight: 4, dashArray: '8 6' }).addTo(map);
         map.fitBounds([posA, posB], { padding: [60, 60] });
       }
@@ -379,9 +249,13 @@ export default function LeafletMap({ from, to, fromLat, fromLon, toLat, toLon, p
 
     return () => {
       cancelled = true;
-      if (mapRef.current) { mapRef.current.remove(); mapRef.current = null; }
+      controller.abort();
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
     };
-  }, [from, to, fromLat, fromLon, toLat, toLon, polyline]);
+  }, [from, to, fromLat, fromLon, toLat, toLon, polyline, tripLoading]);
 
   return <div ref={containerRef} style={{ height: '100%', width: '100%' }} />;
 }
