@@ -50,6 +50,13 @@ export function getRedirectLabel(service: string): string {
   return 'Open Provider';
 }
 
+export function buildChaloRedirectUrl(): ProviderRedirect {
+  return {
+    url: 'https://chalo.com/',
+    label: 'Open in Chalo',
+  };
+}
+
 function hasValidCoord(lat?: number | null, lon?: number | null): boolean {
   return (
     typeof lat === 'number' &&

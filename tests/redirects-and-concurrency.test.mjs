@@ -292,3 +292,20 @@ test('R1 Regression: app/login/page.tsx guards oauth_code exchange with mount-li
     'app/login/page.tsx must not use per-effect cancelled flag that drops single-use oauth_code exchange on StrictMode remount'
   );
 });
+
+test('Chalo Bus Redirect: buildChaloRedirectUrl returns safe https://chalo.com/ link', async () => {
+  const { buildChaloRedirectUrl, isSafeRedirectUrl } = await loadTsModule('lib/redirects.ts');
+  const chalo = buildChaloRedirectUrl();
+  assert.equal(chalo.url, 'https://chalo.com/');
+  assert.equal(chalo.label, 'Open in Chalo');
+  assert.equal(isSafeRedirectUrl(chalo.url), true);
+});
+
+test('Chennai GTFS GraphQL: operations.ts includes busRoutes and stops fields', () => {
+  const opsPath = path.join(projectRoot, 'lib', 'graphql', 'operations.ts');
+  const content = fs.readFileSync(opsPath, 'utf-8');
+  assert.equal(content.includes('busRoutes'), true);
+  assert.equal(content.includes('fromStop'), true);
+  assert.equal(content.includes('nextDeparture'), true);
+  assert.equal(content.includes('offsetMin'), true);
+});

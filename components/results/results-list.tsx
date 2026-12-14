@@ -12,11 +12,13 @@ import {
   CREATE_BOOKING_MUTATION,
   CreateBookingData,
   CreateBookingVariables,
+  GraphQLBusRouteMatch,
   MY_BOOKINGS_QUERY,
   MyBookingsData,
   MyBookingsVariables,
 } from '@/lib/graphql/operations';
 import {
+  buildChaloRedirectUrl,
   buildProviderRedirectUrl,
   computeFallbackRideOptions,
   isSafeRedirectUrl,
@@ -33,6 +35,7 @@ import {
   ExternalLink,
   IndianRupee,
   Loader2,
+  MapPin,
   Train,
   Zap,
 } from 'lucide-react';
@@ -58,6 +61,9 @@ export interface RideOption {
 interface ResultsListProps {
   filter: 'fastest' | 'cheapest' | 'eco' | 'public';
   rides?: RideOption[];
+  busRoutes?: GraphQLBusRouteMatch[];
+  selectedBusRouteIdx?: number | null;
+  onSelectBusRoute?: (idx: number | null) => void;
   loading?: boolean;
   error?: unknown;
   distanceKm?: number;
@@ -108,6 +114,9 @@ function applyFilter(rides: RideOption[], filter: string): RideOption[] {
 export function ResultsList({
   filter,
   rides,
+  busRoutes = [],
+  selectedBusRouteIdx = null,
+  onSelectBusRoute,
   loading = false,
   error,
   distanceKm,
@@ -211,6 +220,8 @@ export function ResultsList({
             const candidateUrl = option.redirect_url || fallbackRedirect.url;
             const safeRedirectUrl = isSafeRedirectUrl(candidateUrl) ? candidateUrl : null;
             const redirectLabel = option.redirect_label || fallbackRedirect.label;
+            const chaloRedirect = option.service.trim().toLowerCase() === 'bus' ? buildChaloRedirectUrl() : null;
+            const safeChaloUrl = chaloRedirect && isSafeRedirectUrl(chaloRedirect.url) ? chaloRedirect.url : null;
             const status = bookingStatus[option.id] || 'idle';
 
             return (
@@ -293,6 +304,15 @@ export function ResultsList({
                           <Button size="sm" className="w-full md:w-auto" asChild>
                             <a href={safeRedirectUrl} target="_blank" rel="noopener noreferrer">
                               {redirectLabel}
+                              <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
+                            </a>
+                          </Button>
+                        )}
+
+                        {safeChaloUrl && chaloRedirect && (
+                          <Button size="sm" variant="secondary" className="w-full md:w-auto" asChild>
+                            <a href={safeChaloUrl} target="_blank" rel="noopener noreferrer">
+                              {chaloRedirect.label}
                               <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
                             </a>
                           </Button>
@@ -400,6 +420,78 @@ export function ResultsList({
           })}
         </motion.div>
       </AnimatePresence>
+
+      {busRoutes.length > 0 && (filter === 'public' || filter === 'eco') && !isInterstate && (
+        <Card className="border-emerald-500/30 bg-emerald-500/5">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <Bus className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="font-semibold text-sm">Chennai MTC Bus Routes (GTFS Schedule)</h3>
+              </div>
+              {isSafeRedirectUrl(buildChaloRedirectUrl().url) && (
+                <Button size="sm" variant="outline" asChild>
+                  <a href={buildChaloRedirectUrl().url} target="_blank" rel="noopener noreferrer">
+                    Open in Chalo
+                    <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
+                  </a>
+                </Button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              {busRoutes.map((route, idx) => {
+                const isSelected = selectedBusRouteIdx === idx;
+                return (
+                  <div
+                    key={`${route.routeNumber}-${route.fromStop}-${route.toStop}-${idx}`}
+                    className={`rounded-lg border p-3 bg-background/80 flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+                      isSelected ? 'border-emerald-500 ring-1 ring-emerald-500/40' : 'border-border'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center flex-wrap gap-2">
+                        <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white">
+                          Bus {route.routeNumber}
+                        </Badge>
+                        {route.isTransfer && route.transferStopName && (
+                          <Badge variant="outline" className="text-xs">
+                            Transfer at {route.transferStopName}
+                          </Badge>
+                        )}
+                        <span className="text-xs text-muted-foreground">
+                          Next: <strong className="text-foreground">{route.nextDeparture}</strong>
+                          {route.waitMin <= 90 ? ` (in ${route.waitMin} min)` : ` (~${route.headwayMin} min headway)`}
+                        </span>
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        Board: <span className="text-foreground font-medium">{route.fromStop}</span> ({route.walkFromKm.toFixed(1)} km walk)
+                        {' → '}
+                        Alight: <span className="text-foreground font-medium">{route.toStop}</span> ({route.walkToKm.toFixed(1)} km walk)
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {route.stopCount} stops · ~{route.rideMin} min ride · ₹{route.fare.toFixed(0)} MTC slab
+                      </div>
+                    </div>
+
+                    {onSelectBusRoute && (
+                      <Button
+                        size="sm"
+                        variant={isSelected ? 'default' : 'outline'}
+                        onClick={() => onSelectBusRoute(isSelected ? null : idx)}
+                        className="shrink-0"
+                      >
+                        <MapPin className="h-3.5 w-3.5 mr-1.5" />
+                        {isSelected ? 'Showing on Map' : 'Show Stops on Map'}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import type { GraphQLBusRouteMatch } from '@/lib/graphql/operations';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef } from 'react';
@@ -14,6 +15,7 @@ interface Props {
   toLon: string;
   polyline?: [number, number][];
   tripLoading?: boolean;
+  activeBusRoute?: GraphQLBusRouteMatch | null;
 }
 
 const pinA = L.divIcon({
@@ -182,15 +184,56 @@ export default function LeafletMap({
   toLon,
   polyline,
   tripLoading = false,
+  activeBusRoute = null,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const busLayerRef = useRef<L.LayerGroup | null>(null);
+  const activeBusRouteRef = useRef<GraphQLBusRouteMatch | null>(activeBusRoute);
+  activeBusRouteRef.current = activeBusRoute;
+
+  const syncBusOverlay = (map: L.Map | null, routeData: GraphQLBusRouteMatch | null) => {
+    if (!map) return;
+    if (busLayerRef.current) {
+      busLayerRef.current.remove();
+      busLayerRef.current = null;
+    }
+    if (!routeData || !Array.isArray(routeData.stops) || routeData.stops.length < 2) {
+      return;
+    }
+
+    const layer = L.layerGroup().addTo(map);
+    busLayerRef.current = layer;
+
+    const stopCoords: [number, number][] = routeData.stops.map((st) => [st.lat, st.lon]);
+    L.polyline(stopCoords, {
+      color: '#10b981',
+      weight: 4,
+      opacity: 0.9,
+      dashArray: '6 4',
+    }).addTo(layer);
+
+    routeData.stops.forEach((st, idx) => {
+      const isEndpoint = idx === 0 || idx === routeData.stops.length - 1;
+      const marker = L.circleMarker([st.lat, st.lon], {
+        radius: isEndpoint ? 7 : 4.5,
+        color: '#065f46',
+        fillColor: isEndpoint ? '#10b981' : '#34d399',
+        fillOpacity: 0.95,
+        weight: isEndpoint ? 2.5 : 1.5,
+      });
+      const role = idx === 0 ? 'Board: ' : idx === routeData.stops.length - 1 ? 'Alight: ' : 'Stop: ';
+      marker.bindPopup(createSafePopupElement(`${role}${st.name} (+${st.offsetMin} min)`));
+      marker.addTo(layer);
+    });
+  };
 
   useEffect(() => {
     if (!containerRef.current) return;
     if (mapRef.current) {
       mapRef.current.remove();
       mapRef.current = null;
+      busLayerRef.current = null;
     }
 
     const controller = new AbortController();
@@ -223,12 +266,14 @@ export default function LeafletMap({
       if (polyline && polyline.length >= 2) {
         L.polyline(polyline, { color: '#2563eb', weight: 5, opacity: 0.9 }).addTo(map);
         map.fitBounds(polyline, { padding: [50, 50] });
+        syncBusOverlay(map, activeBusRouteRef.current);
         return;
       }
 
       // 2. Wait for tripSearch to finish before falling back to /route/
       if (tripLoading) {
         map.fitBounds([posA, posB], { padding: [60, 60] });
+        syncBusOverlay(map, activeBusRouteRef.current);
         return;
       }
 
@@ -243,6 +288,7 @@ export default function LeafletMap({
         L.polyline([posA, posB], { color: '#2563eb', weight: 4, dashArray: '8 6' }).addTo(map);
         map.fitBounds([posA, posB], { padding: [60, 60] });
       }
+      syncBusOverlay(map, activeBusRouteRef.current);
     }
 
     init();
@@ -253,9 +299,15 @@ export default function LeafletMap({
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
+        busLayerRef.current = null;
       }
     };
   }, [from, to, fromLat, fromLon, toLat, toLon, polyline, tripLoading]);
+
+  // Render or clear the Chennai MTC GTFS bus stop-by-stop overlay independently of map init
+  useEffect(() => {
+    syncBusOverlay(mapRef.current, activeBusRoute);
+  }, [activeBusRoute, polyline]);
 
   return <div ref={containerRef} style={{ height: '100%', width: '100%' }} />;
 }

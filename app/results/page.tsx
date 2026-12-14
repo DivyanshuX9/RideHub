@@ -68,6 +68,10 @@ function ResultsPageContent() {
 
   const [activeFilter, setActiveFilter] = useState<FilterType>(() => parseFilterParam(filterParam));
   const [showMap, setShowMap] = useState(true);
+  const [busRouteSelection, setBusRouteSelection] = useState<{ key: string; index: number | null }>({
+    key: '',
+    index: null,
+  });
   const [rideType, setRideType] = useState('now');
   const [date, setDate] = useState<Date | undefined>(new Date());
   const [time, setTime] = useState('');
@@ -238,6 +242,18 @@ function ResultsPageContent() {
   }, [tripData]);
 
   const routeInfo = tripData?.tripSearch?.route;
+  const busRoutes = useMemo(() => tripData?.tripSearch?.busRoutes ?? [], [tripData]);
+  const selectedBusRouteIdx = busRouteSelection.key === searchKey ? busRouteSelection.index : null;
+  const effectiveBusRouteIdx =
+    selectedBusRouteIdx !== null
+      ? selectedBusRouteIdx
+      : activeFilter === 'public' && busRoutes.length > 0
+      ? 0
+      : null;
+  const activeBusRoute =
+    effectiveBusRouteIdx !== null && busRoutes[effectiveBusRouteIdx]
+      ? busRoutes[effectiveBusRouteIdx]
+      : null;
   const distanceKm = routeInfo?.distanceKm;
   const durationMin = routeInfo?.durationMin;
   const isInterstate = Boolean(routeInfo?.isInterstate);
@@ -340,6 +356,7 @@ function ResultsPageContent() {
                       toLon={effectiveToLon !== null ? String(effectiveToLon) : ''}
                       polyline={polyline}
                       tripLoading={isSearching}
+                      activeBusRoute={activeBusRoute}
                     />
                   ) : (
                     <Skeleton className="h-full w-full rounded-xl" />
@@ -351,6 +368,9 @@ function ResultsPageContent() {
                 <ResultsList
                   filter={activeFilter}
                   rides={rides}
+                  busRoutes={busRoutes}
+                  selectedBusRouteIdx={effectiveBusRouteIdx}
+                  onSelectBusRoute={(idx) => setBusRouteSelection({ key: searchKey, index: idx })}
                   loading={isSearching}
                   error={tripError}
                   distanceKm={distanceKm}

@@ -51,10 +51,37 @@ export interface TripSearchVariables {
   includePolyline: boolean;
 }
 
+export interface GraphQLBusStop {
+  stopId: string;
+  name: string;
+  lat: number;
+  lon: number;
+  offsetMin: number;
+}
+
+export interface GraphQLBusRouteMatch {
+  routeNumber: string;
+  routeName: string;
+  fromStop: string;
+  toStop: string;
+  walkFromKm: number;
+  walkToKm: number;
+  nextDeparture: string;
+  waitMin: number;
+  headwayMin: number;
+  rideMin: number;
+  fare: number;
+  stopCount: number;
+  isTransfer: boolean;
+  transferStopName: string | null;
+  stops: GraphQLBusStop[];
+}
+
 export interface TripSearchData {
   tripSearch: {
     route: GraphQLRouteInfo | null;
     rides: GraphQLRideOption[];
+    busRoutes?: GraphQLBusRouteMatch[];
   };
 }
 
@@ -116,6 +143,29 @@ export const TRIP_SEARCH_QUERY = gql`
         fareNote
         redirectUrl
         redirectLabel
+      }
+      busRoutes {
+        routeNumber
+        routeName
+        fromStop
+        toStop
+        walkFromKm
+        walkToKm
+        nextDeparture
+        waitMin
+        headwayMin
+        rideMin
+        fare
+        stopCount
+        isTransfer
+        transferStopName
+        stops {
+          stopId
+          name
+          lat
+          lon
+          offsetMin
+        }
       }
     }
   }
