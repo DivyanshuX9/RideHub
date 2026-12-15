@@ -18,10 +18,13 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { NominatimResult, reverseGeocode, useNominatim } from '@/hooks/use-nominatim';
+import API from '@/lib/api';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Calendar, Clock, Loader2, LocateFixed, MapPin } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+
+const HEALTH_WARMUP_KEY = 'ridehub_api_warmed';
 
 interface LatLon {
   lat: string;
@@ -121,6 +124,22 @@ export function SearchBar({
   const [toFocused, setToFocused] = useState(false);
   const [locatingFrom, setLocatingFrom] = useState(false);
   const [browserCoords, setBrowserCoords] = useState<{ lat: number; lon: number } | undefined>(undefined);
+
+  const warmBackendOnce = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.sessionStorage.getItem(HEALTH_WARMUP_KEY)) return;
+      window.sessionStorage.setItem(HEALTH_WARMUP_KEY, '1');
+      fetch(`${API}/health`, { method: 'GET', keepalive: true }).catch(() => {});
+    } catch {
+      // ignore sessionStorage or network errors
+    }
+  }, []);
+
+  // Pre-warm backend once per session on mount
+  useEffect(() => {
+    warmBackendOnce();
+  }, [warmBackendOnce]);
 
   // Silently grab browser coords once for proximity bias
   useEffect(() => {
@@ -244,7 +263,10 @@ export function SearchBar({
                       setFrom(e.target.value);
                       setFromCoords(null);
                     }}
-                    onFocus={() => setFromFocused(true)}
+                    onFocus={() => {
+                      warmBackendOnce();
+                      setFromFocused(true);
+                    }}
                     onBlur={() => setTimeout(() => setFromFocused(false), 150)}
                   />
                   <TooltipProvider delayDuration={200}>
@@ -338,7 +360,10 @@ export function SearchBar({
                       setTo(e.target.value);
                       setToCoords(null);
                     }}
-                    onFocus={() => setToFocused(true)}
+                    onFocus={() => {
+                      warmBackendOnce();
+                      setToFocused(true);
+                    }}
                     onBlur={() => setTimeout(() => setToFocused(false), 150)}
                   />
                 </div>

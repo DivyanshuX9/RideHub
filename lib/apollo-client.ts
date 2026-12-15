@@ -36,6 +36,21 @@ export function createRideHubCache(): InMemoryCache {
       TripSearchResultType: {
         keyFields: false,
       },
+      TransitSummaryType: {
+        keyFields: false,
+      },
+      MetroStationSummaryType: {
+        keyFields: false,
+      },
+      MetroCorridorNodeType: {
+        keyFields: false,
+      },
+      UpcomingBusSummaryType: {
+        keyFields: false,
+      },
+      ModeEtaComparisonType: {
+        keyFields: false,
+      },
       Query: {
         fields: {
           tripSearch: {

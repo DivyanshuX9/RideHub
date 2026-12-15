@@ -1,9 +1,15 @@
 'use client';
 
-import type { GraphQLBusRouteMatch } from '@/lib/graphql/operations';
+import type {
+  GraphQLBusRouteMatch,
+  GraphQLMetroCorridorNode,
+  GraphQLTransitSummary,
+} from '@/lib/graphql/operations';
+import { getLeafletModeColors } from '@/lib/mode-colors';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { useEffect, useRef } from 'react';
+import { useTheme } from 'next-themes';
+import { useEffect, useRef, useState } from 'react';
 import API from '@/lib/api';
 
 interface Props {
@@ -16,6 +22,7 @@ interface Props {
   polyline?: [number, number][];
   tripLoading?: boolean;
   activeBusRoute?: GraphQLBusRouteMatch | null;
+  transitSummary?: GraphQLTransitSummary | null;
 }
 
 const pinA = L.divIcon({
@@ -175,6 +182,25 @@ function createSafePopupElement(label: string): HTMLElement {
   return el;
 }
 
+function orderGreenLineNodes(nodes: GraphQLMetroCorridorNode[]): GraphQLMetroCorridorNode[] {
+  const greenNodes = nodes.filter((n) => n.lines.some((l) => l.toLowerCase().includes('green')));
+  if (greenNodes.length < 2) return greenNodes;
+
+  const central = greenNodes.find((n) => n.name.toLowerCase().includes('central'));
+  const alandur = greenNodes.find((n) => n.name.toLowerCase().includes('alandur'));
+  const stThomas = greenNodes.find((n) => n.name.toLowerCase().includes('thomas'));
+  const middle = greenNodes.filter(
+    (n) => n !== central && n !== alandur && n !== stThomas
+  );
+
+  const ordered: GraphQLMetroCorridorNode[] = [];
+  if (central) ordered.push(central);
+  ordered.push(...middle);
+  if (alandur) ordered.push(alandur);
+  if (stThomas) ordered.push(stThomas);
+  return ordered;
+}
+
 export default function LeafletMap({
   from,
   to,
@@ -185,62 +211,40 @@ export default function LeafletMap({
   polyline,
   tripLoading = false,
   activeBusRoute = null,
+  transitSummary = null,
 }: Props) {
+  const { resolvedTheme } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const roadLayerRef = useRef<L.LayerGroup | null>(null);
   const busLayerRef = useRef<L.LayerGroup | null>(null);
-  const activeBusRouteRef = useRef<GraphQLBusRouteMatch | null>(activeBusRoute);
-  activeBusRouteRef.current = activeBusRoute;
+  const metroLayerRef = useRef<L.LayerGroup | null>(null);
+  const coordsRef = useRef<{ posA: [number, number]; posB: [number, number] } | null>(null);
+  const roadCoordsRef = useRef<{ coords: [number, number][]; dashed: boolean } | null>(null);
+  const resolvedThemeRef = useRef<string | undefined>(resolvedTheme);
+  resolvedThemeRef.current = resolvedTheme;
 
-  const syncBusOverlay = (map: L.Map | null, routeData: GraphQLBusRouteMatch | null) => {
-    if (!map) return;
-    if (busLayerRef.current) {
-      busLayerRef.current.remove();
-      busLayerRef.current = null;
-    }
-    if (!routeData || !Array.isArray(routeData.stops) || routeData.stops.length < 2) {
-      return;
-    }
+  const [mapReadyTick, setMapReadyTick] = useState(0);
 
-    const layer = L.layerGroup().addTo(map);
-    busLayerRef.current = layer;
-
-    const stopCoords: [number, number][] = routeData.stops.map((st) => [st.lat, st.lon]);
-    L.polyline(stopCoords, {
-      color: '#10b981',
-      weight: 4,
-      opacity: 0.9,
-      dashArray: '6 4',
-    }).addTo(layer);
-
-    routeData.stops.forEach((st, idx) => {
-      const isEndpoint = idx === 0 || idx === routeData.stops.length - 1;
-      const marker = L.circleMarker([st.lat, st.lon], {
-        radius: isEndpoint ? 7 : 4.5,
-        color: '#065f46',
-        fillColor: isEndpoint ? '#10b981' : '#34d399',
-        fillOpacity: 0.95,
-        weight: isEndpoint ? 2.5 : 1.5,
-      });
-      const role = idx === 0 ? 'Board: ' : idx === routeData.stops.length - 1 ? 'Alight: ' : 'Stop: ';
-      marker.bindPopup(createSafePopupElement(`${role}${st.name} (+${st.offsetMin} min)`));
-      marker.addTo(layer);
-    });
-  };
-
+  // 1. Map-init useEffect: depends ONLY on origin/destination location props.
+  // Never tears down L.map() when tripLoading or polyline updates.
   useEffect(() => {
     if (!containerRef.current) return;
     if (mapRef.current) {
       mapRef.current.remove();
       mapRef.current = null;
+      roadLayerRef.current = null;
       busLayerRef.current = null;
+      metroLayerRef.current = null;
+      coordsRef.current = null;
+      roadCoordsRef.current = null;
     }
 
     const controller = new AbortController();
     let cancelled = false;
     const alive = () => !cancelled && !controller.signal.aborted && containerRef.current !== null;
 
-    async function init() {
+    async function initMap() {
       const parsedA = parseCoordPair(fromLat, fromLon);
       const parsedB = parseCoordPair(toLat, toLon);
 
@@ -253,45 +257,25 @@ export default function LeafletMap({
       const container = containerRef.current!;
       const map = L.map(container, { zoomControl: true }).setView(posA, 13);
       mapRef.current = map;
+      coordsRef.current = { posA, posB };
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution:
           '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       }).addTo(map);
 
+      metroLayerRef.current = L.layerGroup().addTo(map);
+      busLayerRef.current = L.layerGroup().addTo(map);
+      roadLayerRef.current = L.layerGroup().addTo(map);
+
       L.marker(posA, { icon: pinA }).addTo(map).bindPopup(createSafePopupElement(from || 'Pickup'));
       L.marker(posB, { icon: pinB }).addTo(map).bindPopup(createSafePopupElement(to || 'Dropoff'));
 
-      // 1. If backend GraphQL tripSearch provided polyline, render it directly
-      if (polyline && polyline.length >= 2) {
-        L.polyline(polyline, { color: '#2563eb', weight: 5, opacity: 0.9 }).addTo(map);
-        map.fitBounds(polyline, { padding: [50, 50] });
-        syncBusOverlay(map, activeBusRouteRef.current);
-        return;
-      }
-
-      // 2. Wait for tripSearch to finish before falling back to /route/
-      if (tripLoading) {
-        map.fitBounds([posA, posB], { padding: [60, 60] });
-        syncBusOverlay(map, activeBusRouteRef.current);
-        return;
-      }
-
-      // 3. Fallback to backend /route/ or degraded OSRM
-      const route = await fetchRoadRoute(posA, posB, from, to, controller.signal);
-      if (!alive()) return;
-
-      if (route && route.coords.length >= 2) {
-        L.polyline(route.coords, { color: '#2563eb', weight: 5, opacity: 0.9 }).addTo(map);
-        map.fitBounds(route.coords, { padding: [50, 50] });
-      } else {
-        L.polyline([posA, posB], { color: '#2563eb', weight: 4, dashArray: '8 6' }).addTo(map);
-        map.fitBounds([posA, posB], { padding: [60, 60] });
-      }
-      syncBusOverlay(map, activeBusRouteRef.current);
+      map.fitBounds([posA, posB], { padding: [60, 60] });
+      setMapReadyTick((t) => t + 1);
     }
 
-    init();
+    initMap();
 
     return () => {
       cancelled = true;
@@ -299,15 +283,199 @@ export default function LeafletMap({
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
+        roadLayerRef.current = null;
         busLayerRef.current = null;
+        metroLayerRef.current = null;
+        coordsRef.current = null;
+        roadCoordsRef.current = null;
       }
     };
-  }, [from, to, fromLat, fromLon, toLat, toLon, polyline, tripLoading]);
+  }, [from, to, fromLat, fromLon, toLat, toLon]);
 
-  // Render or clear the Chennai MTC GTFS bus stop-by-stop overlay independently of map init
+  // 2. Road-route useEffect: paints GraphQL polyline or falls back to backend /route/ -> OSRM.
   useEffect(() => {
-    syncBusOverlay(mapRef.current, activeBusRoute);
-  }, [activeBusRoute, polyline]);
+    const map = mapRef.current;
+    const roadLayer = roadLayerRef.current;
+    const coords = coordsRef.current;
+    if (!map || !roadLayer || !coords) return;
+
+    const colors = getLeafletModeColors(resolvedThemeRef.current === 'light' ? 'light' : 'dark');
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const paintRoad = (pts: [number, number][], dashed: boolean) => {
+      roadLayer.clearLayers();
+      roadCoordsRef.current = { coords: pts, dashed };
+      L.polyline(pts, {
+        color: colors.road,
+        weight: dashed ? 4 : 5,
+        opacity: 0.9,
+        ...(dashed ? { dashArray: '8 6' } : {}),
+      }).addTo(roadLayer);
+      map.fitBounds(pts, { padding: dashed ? [60, 60] : [50, 50] });
+    };
+
+    if (polyline && polyline.length >= 2) {
+      paintRoad(polyline, false);
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
+
+    if (tripLoading) {
+      roadLayer.clearLayers();
+      roadCoordsRef.current = null;
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
+
+    async function loadFallbackRoad() {
+      const route = await fetchRoadRoute(coords!.posA, coords!.posB, from, to, controller.signal);
+      if (cancelled || controller.signal.aborted || !mapRef.current || !roadLayerRef.current) return;
+
+      if (route && route.coords.length >= 2) {
+        paintRoad(route.coords, false);
+      } else {
+        paintRoad([coords!.posA, coords!.posB], true);
+      }
+    }
+
+    loadFallbackRoad();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [mapReadyTick, polyline, tripLoading, from, to, fromLat, fromLon, toLat, toLon]);
+
+  // 3. Transit-overlay & Theme useEffect: updates Metro, Bus, and Road colors on data or theme change.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const colors = getLeafletModeColors(resolvedTheme === 'light' ? 'light' : 'dark');
+
+    // Repaint existing road line with theme-matched color
+    if (roadLayerRef.current && roadCoordsRef.current) {
+      const { coords, dashed } = roadCoordsRef.current;
+      roadLayerRef.current.clearLayers();
+      L.polyline(coords, {
+        color: colors.road,
+        weight: dashed ? 4 : 5,
+        opacity: 0.9,
+        ...(dashed ? { dashArray: '8 6' } : {}),
+      }).addTo(roadLayerRef.current);
+    }
+
+    // Repaint Bus GTFS overlay in Amber-Orange (--mode-bus)
+    if (busLayerRef.current) {
+      busLayerRef.current.clearLayers();
+      if (activeBusRoute && Array.isArray(activeBusRoute.stops) && activeBusRoute.stops.length >= 2) {
+        const stopCoords: [number, number][] = activeBusRoute.stops.map((st) => [st.lat, st.lon]);
+        L.polyline(stopCoords, {
+          color: colors.bus,
+          weight: 4,
+          opacity: 0.92,
+          dashArray: '6 4',
+        }).addTo(busLayerRef.current);
+
+        activeBusRoute.stops.forEach((st, idx) => {
+          const isEndpoint = idx === 0 || idx === activeBusRoute.stops.length - 1;
+          const marker = L.circleMarker([st.lat, st.lon], {
+            radius: isEndpoint ? 7 : 4.5,
+            color: colors.bus,
+            fillColor: colors.bus,
+            fillOpacity: isEndpoint ? 0.95 : 0.75,
+            weight: isEndpoint ? 2.5 : 1.5,
+          });
+          const role =
+            idx === 0 ? 'Board Bus: ' : idx === activeBusRoute.stops.length - 1 ? 'Alight Bus: ' : 'Bus Stop: ';
+          marker.bindPopup(createSafePopupElement(`${role}${st.name} (+${st.offsetMin} min)`));
+          marker.addTo(busLayerRef.current!);
+        });
+      }
+    }
+
+    // Repaint Metro CMRL overlay in Sky-Blue / Green Line
+    if (metroLayerRef.current) {
+      metroLayerRef.current.clearLayers();
+      if (transitSummary && transitSummary.inChennaiCoverage) {
+        const nodes = transitSummary.metroCorridorStations || [];
+        const blueNodes = nodes.filter((n) => n.lines.some((l) => l.toLowerCase().includes('blue')));
+        const greenNodes = orderGreenLineNodes(nodes);
+
+        if (blueNodes.length >= 2) {
+          L.polyline(
+            blueNodes.map((n) => [n.lat, n.lon] as [number, number]),
+            {
+              color: colors.metroBlue,
+              weight: 3.5,
+              opacity: 0.7,
+            }
+          ).addTo(metroLayerRef.current);
+        }
+
+        if (greenNodes.length >= 2) {
+          L.polyline(
+            greenNodes.map((n) => [n.lat, n.lon] as [number, number]),
+            {
+              color: colors.metroGreen,
+              weight: 3.5,
+              opacity: 0.7,
+            }
+          ).addTo(metroLayerRef.current);
+        }
+
+        nodes.forEach((st) => {
+          const isGreenOnly =
+            st.lines.some((l) => l.toLowerCase().includes('green')) &&
+            !st.lines.some((l) => l.toLowerCase().includes('blue'));
+          const lineColor = isGreenOnly ? colors.metroGreen : colors.metroBlue;
+          const marker = L.circleMarker([st.lat, st.lon], {
+            radius: st.isInterchange ? 5.5 : 3.5,
+            color: lineColor,
+            fillColor: lineColor,
+            fillOpacity: 0.75,
+            weight: st.isInterchange ? 2 : 1,
+          });
+          marker.bindPopup(
+            createSafePopupElement(`CMRL ${st.name} (${st.lines.join(' & ')} Line)`)
+          );
+          marker.addTo(metroLayerRef.current!);
+        });
+
+        const highlightStation = (
+          station: GraphQLTransitSummary['nearestMetroOrigin'],
+          prefix: string
+        ) => {
+          if (!station) return;
+          const isGreenOnly =
+            station.lines.some((l) => l.toLowerCase().includes('green')) &&
+            !station.lines.some((l) => l.toLowerCase().includes('blue'));
+          const color = isGreenOnly ? colors.metroGreen : colors.metroBlue;
+          const marker = L.circleMarker([station.lat, station.lon], {
+            radius: 8,
+            color,
+            fillColor: color,
+            fillOpacity: 0.95,
+            weight: 3,
+          });
+          marker.bindPopup(
+            createSafePopupElement(
+              `${prefix}: ${station.name} (${station.walkKm.toFixed(1)} km · ${station.walkMin} min walk)`
+            )
+          );
+          marker.addTo(metroLayerRef.current!);
+        };
+
+        highlightStation(transitSummary.nearestMetroOrigin, 'Nearest Origin Metro');
+        highlightStation(transitSummary.nearestMetroDest, 'Nearest Dest Metro');
+      }
+    }
+  }, [mapReadyTick, activeBusRoute, transitSummary, resolvedTheme]);
 
   return <div ref={containerRef} style={{ height: '100%', width: '100%' }} />;
 }

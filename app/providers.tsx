@@ -2,7 +2,6 @@
 
 import { AuthProvider } from '@/components/auth/auth-context';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
-import { PaletteApplier } from '@/components/theme/palette-applier';
 import { Toaster } from '@/components/ui/toaster';
 import { apolloClient } from '@/lib/apollo-client';
 import { ApolloProvider } from '@apollo/client/react';
@@ -25,7 +24,6 @@ export function Providers({ children }: { children: ReactNode }) {
       <ApolloProvider client={apolloClient}>
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
-            <PaletteApplier />
             {children}
           </AuthProvider>
           <Toaster />

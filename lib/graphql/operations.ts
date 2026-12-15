@@ -77,11 +77,78 @@ export interface GraphQLBusRouteMatch {
   stops: GraphQLBusStop[];
 }
 
+export interface GraphQLMetroStationSummary {
+  stationId: string;
+  name: string;
+  lines: string[];
+  lat: number;
+  lon: number;
+  walkKm: number;
+  walkMin: number;
+  nextDeparture: string | null;
+  waitMin: number | null;
+  headwayMin: number;
+  isInterchange: boolean;
+}
+
+export interface GraphQLMetroCorridorNode {
+  stationId: string;
+  name: string;
+  lines: string[];
+  lat: number;
+  lon: number;
+  isInterchange: boolean;
+}
+
+export interface GraphQLUpcomingBusSummary {
+  routeNumber: string;
+  routeName: string;
+  fromStop: string;
+  toStop: string | null;
+  walkFromKm: number;
+  walkFromMin: number;
+  nextDeparture: string;
+  waitMin: number;
+  headwayMin: number;
+  rideMin: number | null;
+  fare: number | null;
+  stopCount: number;
+}
+
+export interface GraphQLModeEtaComparison {
+  mode: string;
+  label: string;
+  available: boolean;
+  totalEtaMin: number | null;
+  walkMin: number;
+  waitMin: number;
+  rideMin: number;
+  transferMin: number;
+  fare: number | null;
+  summary: string;
+  feederBusRoute: string | null;
+  transferStation: string | null;
+  unavailableReason: string | null;
+}
+
+export interface GraphQLTransitSummary {
+  inChennaiCoverage: boolean;
+  nearestMetroOrigin: GraphQLMetroStationSummary | null;
+  nearestMetroDest: GraphQLMetroStationSummary | null;
+  metroCorridorStations: GraphQLMetroCorridorNode[];
+  upcomingBus: GraphQLUpcomingBusSummary | null;
+  busOnly: GraphQLModeEtaComparison;
+  metroOnly: GraphQLModeEtaComparison;
+  busPlusMetro: GraphQLModeEtaComparison;
+  fastestPublicMode: string | null;
+}
+
 export interface TripSearchData {
   tripSearch: {
     route: GraphQLRouteInfo | null;
     rides: GraphQLRideOption[];
     busRoutes?: GraphQLBusRouteMatch[];
+    transitSummary?: GraphQLTransitSummary | null;
   };
 }
 
@@ -166,6 +233,103 @@ export const TRIP_SEARCH_QUERY = gql`
           lon
           offsetMin
         }
+      }
+      transitSummary {
+        inChennaiCoverage
+        nearestMetroOrigin {
+          stationId
+          name
+          lines
+          lat
+          lon
+          walkKm
+          walkMin
+          nextDeparture
+          waitMin
+          headwayMin
+          isInterchange
+        }
+        nearestMetroDest {
+          stationId
+          name
+          lines
+          lat
+          lon
+          walkKm
+          walkMin
+          nextDeparture
+          waitMin
+          headwayMin
+          isInterchange
+        }
+        metroCorridorStations {
+          stationId
+          name
+          lines
+          lat
+          lon
+          isInterchange
+        }
+        upcomingBus {
+          routeNumber
+          routeName
+          fromStop
+          toStop
+          walkFromKm
+          walkFromMin
+          nextDeparture
+          waitMin
+          headwayMin
+          rideMin
+          fare
+          stopCount
+        }
+        busOnly {
+          mode
+          label
+          available
+          totalEtaMin
+          walkMin
+          waitMin
+          rideMin
+          transferMin
+          fare
+          summary
+          feederBusRoute
+          transferStation
+          unavailableReason
+        }
+        metroOnly {
+          mode
+          label
+          available
+          totalEtaMin
+          walkMin
+          waitMin
+          rideMin
+          transferMin
+          fare
+          summary
+          feederBusRoute
+          transferStation
+          unavailableReason
+        }
+        busPlusMetro {
+          mode
+          label
+          available
+          totalEtaMin
+          walkMin
+          waitMin
+          rideMin
+          transferMin
+          fare
+          summary
+          feederBusRoute
+          transferStation
+          unavailableReason
+        }
+        fastestPublicMode
       }
     }
   }

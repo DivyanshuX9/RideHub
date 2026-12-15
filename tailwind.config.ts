@@ -53,6 +53,20 @@ const config: Config = {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
+        'mode-metro': {
+          DEFAULT: 'hsl(var(--mode-metro))',
+          foreground: 'hsl(var(--mode-metro-foreground))',
+        },
+        'mode-bus': {
+          DEFAULT: 'hsl(var(--mode-bus))',
+          foreground: 'hsl(var(--mode-bus-foreground))',
+        },
+        'mode-combo': {
+          DEFAULT: 'hsl(var(--mode-combo))',
+          foreground: 'hsl(var(--mode-combo-foreground))',
+        },
+        'metro-blue': 'hsl(var(--metro-blue-line))',
+        'metro-green': 'hsl(var(--metro-green-line))',
         chart: {
           '1': 'hsl(var(--chart-1))',
           '2': 'hsl(var(--chart-2))',

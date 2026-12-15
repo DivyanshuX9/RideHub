@@ -214,9 +214,9 @@ export const getIconByName = (iconName: string): JSX.Element => {
       return <Car className="h-8 w-8 text-emerald-500" />;
     case 'metro':
     case 'train':
-      return <Train className="h-10 w-10 text-blue-500" />;
+      return <Train className="h-10 w-10 text-mode-metro" />;
     case 'bus':
-      return <Bus className="h-10 w-10 text-blue-500" />;
+      return <Bus className="h-10 w-10 text-mode-bus" />;
     case 'car-front':
     case 'car':
       return <Car className="h-8 w-8" />;

@@ -4,12 +4,19 @@ import { RecentRides } from '@/components/home/recent-rides';
 import { SearchBar } from '@/components/home/search-bar';
 import { FilterBar } from '@/components/results/filter-bar';
 import { MapView } from '@/components/results/map-view';
+import { MetroRouteSvg } from '@/components/results/metro-route-svg';
 import { RideOption, ResultsList } from '@/components/results/results-list';
+import { TransitComparisonCard } from '@/components/results/transit-comparison-card';
 import { Skeleton } from '@/components/ui/skeleton';
 import API from '@/lib/api';
-import { TRIP_SEARCH_QUERY, TripSearchData, TripSearchVariables } from '@/lib/graphql/operations';
+import {
+  GraphQLTransitSummary,
+  TRIP_SEARCH_QUERY,
+  TripSearchData,
+  TripSearchVariables,
+} from '@/lib/graphql/operations';
+import { computeFallbackTransitSummary } from '@/lib/redirects';
 import { useQuery } from '@apollo/client/react';
-import { motion } from 'framer-motion';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 
@@ -38,12 +45,6 @@ export default function ResultsPage() {
 }
 
 function ResultsPageLoader() {
-  const [show, setShow] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setShow(true), 400);
-    return () => clearTimeout(t);
-  }, []);
-  if (!show) return null;
   return (
     <div className="min-h-screen flex items-center justify-center bg-background">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full max-w-6xl px-4">
@@ -261,17 +262,51 @@ function ResultsPageContent() {
   const provider = routeInfo?.provider ?? undefined;
   const isSearching = hasSearched && (!coordsReady || tripLoading);
 
+  const transitSummary: GraphQLTransitSummary | null = useMemo(() => {
+    if (!hasSearched || !coordsReady) return null;
+    if (tripData?.tripSearch?.transitSummary) {
+      return tripData.tripSearch.transitSummary;
+    }
+    if (Boolean(tripError) || !tripLoading) {
+      return computeFallbackTransitSummary({
+        from,
+        to,
+        fromLat: effectiveFromLat,
+        fromLon: effectiveFromLon,
+        toLat: effectiveToLat,
+        toLon: effectiveToLon,
+        distanceKm,
+        isInterstate,
+      });
+    }
+    return null;
+  }, [
+    hasSearched,
+    coordsReady,
+    tripData,
+    tripError,
+    tripLoading,
+    from,
+    to,
+    effectiveFromLat,
+    effectiveFromLon,
+    effectiveToLat,
+    effectiveToLon,
+    distanceKm,
+    isInterstate,
+  ]);
+
   return (
     <div className="min-h-screen pt-20">
       <div className="max-w-7xl mx-auto px-4 md:px-6 lg:px-8 py-6">
-        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="mb-6">
+        <div className="mb-6">
           <h1 className="text-2xl font-bold">Ride Options</h1>
           {promoCode && (
             <p className="text-xs text-primary mt-1">
               Promo code <span className="font-semibold">{promoCode}</span> ready to apply on provider checkout.
             </p>
           )}
-        </motion.div>
+        </div>
 
         <div className="mb-2">
           <SearchBar
@@ -307,7 +342,7 @@ function ResultsPageContent() {
         {hasSearched ? (
           <>
             {distanceKm != null && distanceKm > 0 && (
-              <div className="mb-4 text-sm text-muted-foreground flex items-center flex-wrap gap-2">
+              <div className="mb-4 text-sm text-muted-foreground flex items-center flex-wrap gap-2 tabular-nums">
                 <span>
                   Road distance: <span className="font-semibold text-foreground">{distanceKm} km</span>
                 </span>
@@ -316,7 +351,7 @@ function ResultsPageContent() {
                     &nbsp;·&nbsp; ETA: <span className="font-semibold text-foreground">~{durationMin} min</span>
                   </span>
                 )}
-                {isInterstate && <span className="text-amber-600 font-medium">· Inter-state route</span>}
+                {isInterstate && <span className="text-mode-bus font-medium">· Inter-state route</span>}
                 {provider && (
                   <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-secondary text-secondary-foreground border border-border">
                     via{' '}
@@ -343,8 +378,24 @@ function ResultsPageContent() {
             />
 
             <div className="flex flex-col gap-6 mt-6">
+              {coordsReady && !isInterstate && (
+                <TransitComparisonCard
+                  transitSummary={transitSummary}
+                  loading={isSearching}
+                  isInterstate={isInterstate}
+                />
+              )}
+
+              {coordsReady && !isInterstate && transitSummary?.inChennaiCoverage && (
+                <MetroRouteSvg
+                  transitSummary={transitSummary}
+                  fromLabel={from}
+                  toLabel={to}
+                />
+              )}
+
               {showMap && (
-                <motion.div layout className="h-[500px] rounded-xl overflow-hidden">
+                <div className="h-[500px] rounded-xl overflow-hidden">
                   {coordsReady ? (
                     <MapView
                       key={`${from}__${to}`}
@@ -357,14 +408,15 @@ function ResultsPageContent() {
                       polyline={polyline}
                       tripLoading={isSearching}
                       activeBusRoute={activeBusRoute}
+                      transitSummary={transitSummary}
                     />
                   ) : (
                     <Skeleton className="h-full w-full rounded-xl" />
                   )}
-                </motion.div>
+                </div>
               )}
 
-              <motion.div layout>
+              <div>
                 <ResultsList
                   filter={activeFilter}
                   rides={rides}
@@ -382,7 +434,7 @@ function ResultsPageContent() {
                   toLat={effectiveToLat}
                   toLon={effectiveToLon}
                 />
-              </motion.div>
+              </div>
             </div>
           </>
         ) : (

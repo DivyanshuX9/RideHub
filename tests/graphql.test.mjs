@@ -4,11 +4,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'graphql';
-import { ApolloClient, ApolloLink, InMemoryCache, Observable, gql } from '@apollo/client';
+import { ApolloClient, ApolloLink, Observable, gql } from '@apollo/client';
+import ts from 'typescript';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
+
+async function loadApolloClientModule() {
+  const fullPath = path.join(projectRoot, 'lib', 'apollo-client.ts');
+  const source = fs
+    .readFileSync(fullPath, 'utf-8')
+    .replace("from '@apollo/client'", `from '${import.meta.resolve('@apollo/client')}'`)
+    .replace("from '@apollo/client/link/context'", `from '${import.meta.resolve('@apollo/client/link/context')}'`)
+    .replace("import API from '@/lib/api';", "const API = 'http://localhost:8000';");
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+    fileName: fullPath,
+  }).outputText;
+  return import(`data:text/javascript;base64,${Buffer.from(transpiled, 'utf-8').toString('base64')}`);
+}
 
 const TRIP_SEARCH_DOC = gql`
   query TripSearch($input: TripSearchInput!, $includePolyline: Boolean!) {
@@ -34,6 +53,103 @@ const TRIP_SEARCH_DOC = gql`
         fareNote
         redirectUrl
         redirectLabel
+      }
+      transitSummary {
+        inChennaiCoverage
+        nearestMetroOrigin {
+          stationId
+          name
+          lines
+          lat
+          lon
+          walkKm
+          walkMin
+          nextDeparture
+          waitMin
+          headwayMin
+          isInterchange
+        }
+        nearestMetroDest {
+          stationId
+          name
+          lines
+          lat
+          lon
+          walkKm
+          walkMin
+          nextDeparture
+          waitMin
+          headwayMin
+          isInterchange
+        }
+        metroCorridorStations {
+          stationId
+          name
+          lines
+          lat
+          lon
+          isInterchange
+        }
+        upcomingBus {
+          routeNumber
+          routeName
+          fromStop
+          toStop
+          walkFromKm
+          walkFromMin
+          nextDeparture
+          waitMin
+          headwayMin
+          rideMin
+          fare
+          stopCount
+        }
+        busOnly {
+          mode
+          label
+          available
+          totalEtaMin
+          walkMin
+          waitMin
+          rideMin
+          transferMin
+          fare
+          summary
+          feederBusRoute
+          transferStation
+          unavailableReason
+        }
+        metroOnly {
+          mode
+          label
+          available
+          totalEtaMin
+          walkMin
+          waitMin
+          rideMin
+          transferMin
+          fare
+          summary
+          feederBusRoute
+          transferStation
+          unavailableReason
+        }
+        busPlusMetro {
+          mode
+          label
+          available
+          totalEtaMin
+          walkMin
+          waitMin
+          rideMin
+          transferMin
+          fare
+          summary
+          feederBusRoute
+          transferStation
+          unavailableReason
+        }
+        fastestPublicMode
       }
     }
   }
@@ -101,12 +217,32 @@ test('GraphQL: operations.ts declares valid GraphQL documents with @include dire
   }
 
   assert.ok(opsSource.includes('@include(if: $includePolyline)'), 'TripSearch must conditionally include polyline');
-  for (const field of ['operator', 'isEstimate', 'fareNote', 'redirectUrl', 'redirectLabel', 'cancelBooking']) {
+  assert.ok(opsSource.includes('transitSummary {'), 'TripSearch must include transitSummary selection set');
+  assert.equal(
+    /transitSummary\s*@include/.test(opsSource),
+    false,
+    'transitSummary must NOT be gated by @include(if: $includePolyline)'
+  );
+  for (const field of [
+    'operator',
+    'isEstimate',
+    'fareNote',
+    'redirectUrl',
+    'redirectLabel',
+    'cancelBooking',
+    'inChennaiCoverage',
+    'nearestMetroOrigin',
+    'upcomingBus',
+    'busPlusMetro',
+  ]) {
     assert.ok(opsSource.includes(field), `operations.ts must include ${field}`);
   }
 });
 
-test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on createBooking', async () => {
+test('Apollo Client: createRideHubCache caches tripSearch + transitSummary and updates bookings on createBooking', async () => {
+  const { createRideHubCache } = await loadApolloClientModule();
+  assert.equal(typeof createRideHubCache, 'function');
+
   let tripCalls = 0;
 
   const mockLink = new ApolloLink((operation) => {
@@ -144,6 +280,113 @@ test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on cre
                   redirectLabel: 'Book on Uber',
                 },
               ],
+              transitSummary: {
+                __typename: 'TransitSummaryType',
+                inChennaiCoverage: true,
+                nearestMetroOrigin: {
+                  __typename: 'MetroStationSummaryType',
+                  stationId: 'CMRL_INT_CENTRAL',
+                  name: 'Central Metro',
+                  lines: ['Blue', 'Green'],
+                  lat: 13.0815,
+                  lon: 80.2728,
+                  walkKm: 0.3,
+                  walkMin: 4,
+                  nextDeparture: '09:36 AM',
+                  waitMin: 4,
+                  headwayMin: 6,
+                  isInterchange: true,
+                },
+                nearestMetroDest: {
+                  __typename: 'MetroStationSummaryType',
+                  stationId: 'CMRL_BLUE_25',
+                  name: 'Chennai Airport',
+                  lines: ['Blue'],
+                  lat: 12.9808,
+                  lon: 80.1636,
+                  walkKm: 0.2,
+                  walkMin: 2,
+                  nextDeparture: '09:38 AM',
+                  waitMin: 6,
+                  headwayMin: 6,
+                  isInterchange: false,
+                },
+                metroCorridorStations: [
+                  {
+                    __typename: 'MetroCorridorNodeType',
+                    stationId: 'CMRL_INT_CENTRAL',
+                    name: 'Central Metro',
+                    lines: ['Blue', 'Green'],
+                    lat: 13.0815,
+                    lon: 80.2728,
+                    isInterchange: true,
+                  },
+                ],
+                upcomingBus: {
+                  __typename: 'UpcomingBusSummaryType',
+                  routeNumber: '21G',
+                  routeName: 'Broadway - Tambaram',
+                  fromStop: 'Central Station',
+                  toStop: 'Airport',
+                  walkFromKm: 0.2,
+                  walkFromMin: 3,
+                  nextDeparture: '09:35 AM',
+                  waitMin: 5,
+                  headwayMin: 12,
+                  rideMin: 48,
+                  fare: 20,
+                  stopCount: 18,
+                },
+                busOnly: {
+                  __typename: 'ModeEtaComparisonType',
+                  mode: 'bus_only',
+                  label: 'Bus Only',
+                  available: true,
+                  totalEtaMin: 58,
+                  walkMin: 5,
+                  waitMin: 5,
+                  rideMin: 48,
+                  transferMin: 0,
+                  fare: 20,
+                  summary: 'MTC 21G',
+                  feederBusRoute: null,
+                  transferStation: null,
+                  unavailableReason: null,
+                },
+                metroOnly: {
+                  __typename: 'ModeEtaComparisonType',
+                  mode: 'metro_only',
+                  label: 'Metro Only',
+                  available: true,
+                  totalEtaMin: 38,
+                  walkMin: 6,
+                  waitMin: 4,
+                  rideMin: 28,
+                  transferMin: 0,
+                  fare: 40,
+                  summary: 'CMRL Blue Line',
+                  feederBusRoute: null,
+                  transferStation: null,
+                  unavailableReason: null,
+                },
+                busPlusMetro: {
+                  __typename: 'ModeEtaComparisonType',
+                  mode: 'bus_plus_metro',
+                  label: 'Bus + Metro',
+                  available: true,
+                  totalEtaMin: 44,
+                  walkMin: 5,
+                  waitMin: 5,
+                  rideMin: 29,
+                  transferMin: 5,
+                  fare: 45,
+                  summary: 'MTC + CMRL',
+                  feederBusRoute: '21G',
+                  transferStation: 'Guindy',
+                  unavailableReason: null,
+                },
+                fastestPublicMode: 'metro_only',
+              },
             },
           },
         });
@@ -189,19 +432,7 @@ test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on cre
 
   const client = new ApolloClient({
     link: mockLink,
-    cache: new InMemoryCache({
-      typePolicies: {
-        BookingType: { keyFields: ['id'] },
-        RideOptionType: { keyFields: false },
-        TripSearchResultType: { keyFields: false },
-        Query: {
-          fields: {
-            tripSearch: { keyArgs: ['input'] },
-            bookings: { keyArgs: ['userId'], merge: (_e, inc) => inc },
-          },
-        },
-      },
-    }),
+    cache: createRideHubCache(),
   });
 
   const tripVars = {
@@ -219,6 +450,7 @@ test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on cre
   // First query hits link
   const first = await client.query({ query: TRIP_SEARCH_DOC, variables: tripVars });
   assert.equal(first.data.tripSearch.route.polyline.length, 2);
+  assert.equal(first.data.tripSearch.transitSummary.fastestPublicMode, 'metro_only');
   assert.equal(tripCalls, 1);
 
   // Second query with same input & includePolyline=false hits InMemoryCache (zero extra network calls)
@@ -228,6 +460,10 @@ test('Apollo Client: InMemoryCache caches tripSearch and updates bookings on cre
     fetchPolicy: 'cache-first',
   });
   assert.equal(second.data.tripSearch.rides.length, 1);
+  assert.equal(second.data.tripSearch.transitSummary.nearestMetroOrigin.name, 'Central Metro');
+  assert.equal(second.data.tripSearch.transitSummary.busOnly.mode, 'bus_only');
+  assert.equal(second.data.tripSearch.transitSummary.metroOnly.mode, 'metro_only');
+  assert.equal(second.data.tripSearch.transitSummary.busPlusMetro.mode, 'bus_plus_metro');
   assert.equal(tripCalls, 1);
 
   // Prime bookings cache and verify optimistic/cache update after createBooking
