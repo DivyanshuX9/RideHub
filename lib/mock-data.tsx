@@ -1,3 +1,4 @@
+import { NammaYatriLogo } from '@/components/logos/NammaYatriLogo';
 import { OlaLogo } from '@/components/logos/OlaLogo';
 import { RapidoLogo } from '@/components/logos/RapidoLogo';
 import { UberLogo } from '@/components/logos/UberLogo';
@@ -210,6 +211,7 @@ export const getIconByName = (iconName: string): JSX.Element => {
       return <RapidoLogo className="h-9 w-9" />;
     case 'namma yatri':
     case 'nammayatri':
+      return <NammaYatriLogo className="h-11 w-24" />;
     case 'auto':
       return <Car className="h-8 w-8 text-emerald-500" />;
     case 'metro':

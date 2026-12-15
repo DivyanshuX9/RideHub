@@ -1,6 +1,7 @@
 'use client';
 
 import { useAuth } from '@/components/auth/auth-context';
+import { NammaYatriLogo } from '@/components/logos/NammaYatriLogo';
 import { OlaLogo } from '@/components/logos/OlaLogo';
 import { RapidoLogo } from '@/components/logos/RapidoLogo';
 import { UberLogo } from '@/components/logos/UberLogo';
@@ -86,7 +87,7 @@ function getServiceIcon(service: string) {
       return <RapidoLogo className="h-12 w-12" />;
     case 'namma yatri':
     case 'nammayatri':
-      return <Car className="h-8 w-8 text-emerald-500" />;
+      return <NammaYatriLogo className="h-12 w-24" />;
     case 'metro':
       return <Train className="h-8 w-8 text-mode-metro" />;
     case 'bus':
