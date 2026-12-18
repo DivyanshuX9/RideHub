@@ -17,6 +17,9 @@ interface AuthContextType {
   user: User | null;
   isGuest: boolean;
   hydrated: boolean;
+  authError: string | null;
+  clearAuthError: () => void;
+  refreshSession: () => Promise<void>;
   login: (username: string, password: string) => Promise<boolean>;
   signup: (username: string, password: string) => Promise<boolean>;
   loginAsGuest: () => void;
@@ -26,11 +29,54 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function extractBackendError(status: number, body: unknown, action: "login" | "signup"): string {
+  let detailMsg: string | null = null;
+  if (body && typeof body === "object" && "detail" in body) {
+    const detail = (body as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail.trim()) {
+      detailMsg = detail.trim();
+    } else if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0];
+      if (first && typeof first === "object" && "msg" in first && typeof (first as { msg?: unknown }).msg === "string") {
+        detailMsg = (first as { msg: string }).msg.replace(/^Value error,\s*/i, "").trim();
+      }
+    }
+  }
+
+  switch (status) {
+    case 401:
+      return detailMsg || "Invalid username or password";
+    case 409:
+      return detailMsg || "Username already taken";
+    case 422:
+      return detailMsg || "Invalid input. Use 3-50 valid username characters and an 8+ character password.";
+    case 429:
+      return detailMsg || "Too many attempts. Please wait a minute and try again.";
+    case 503:
+      return detailMsg || "Service temporarily unavailable. Please try again shortly.";
+    default:
+      if (status >= 500) {
+        return detailMsg || "Server error. Please try again shortly.";
+      }
+      return (
+        detailMsg ||
+        (action === "login"
+          ? "Invalid username or password"
+          : "Could not create account. Use 3-50 valid characters and an 8+ character password.")
+      );
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isGuest, setIsGuest] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const authEpochRef = useRef(0);
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
 
   const persist = useCallback((u: User) => {
     setUser(u);
@@ -109,6 +155,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           }
         }
+        // Network / timeout / 5xx responses preserve any cached localStorage session
       } catch {
         // Preserve cached localStorage session on network/timeout errors
       } finally {
@@ -120,6 +167,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [clearClientSession, persist]
   );
+
+  const refreshSession = useCallback(async () => {
+    let cached: User | null = null;
+    try {
+      if (localStorage.getItem(GUEST_KEY) === "1") return;
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as User;
+        if (parsed?.id === "guest") return;
+        cached = parsed;
+      }
+    } catch {
+      cached = null;
+    }
+    await verifyWithBackend(cached);
+  }, [verifyWithBackend]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -188,6 +251,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handle = (e: StorageEvent) => {
       if (e.key === null) {
         authEpochRef.current += 1;
+        setAuthError(null);
         setUser(null);
         setIsGuest(false);
         void apolloClient.clearStore().catch(() => {});
@@ -195,6 +259,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (e.key === STORAGE_KEY) {
         authEpochRef.current += 1;
+        setAuthError(null);
         void apolloClient.clearStore().catch(() => {});
         if (!e.newValue) {
           setUser(null);
@@ -208,6 +273,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (e.key === GUEST_KEY) {
         authEpochRef.current += 1;
+        setAuthError(null);
         setIsGuest(e.newValue === "1");
       }
     };
@@ -217,6 +283,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = useCallback(async (username: string, password: string) => {
     const epoch = ++authEpochRef.current;
+    setAuthError(null);
     try {
       const res = await fetch(`${API}/auth/login`, {
         method: "POST",
@@ -224,9 +291,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: username.trim(), password }),
       });
-      if (authEpochRef.current !== epoch || !res.ok) return false;
+      if (authEpochRef.current !== epoch) return false;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        if (authEpochRef.current === epoch) {
+          setAuthError(extractBackendError(res.status, errBody, "login"));
+        }
+        return false;
+      }
       const data = await res.json().catch(() => null);
-      if (authEpochRef.current !== epoch || !data?.id || !data?.username || !data?.session_token) {
+      if (authEpochRef.current !== epoch) return false;
+      if (!data?.id || !data?.username || !data?.session_token) {
+        setAuthError("Unexpected response from server. Please try again.");
         return false;
       }
       await apolloClient.clearStore().catch(() => {});
@@ -234,12 +310,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       persist({ id: data.id, username: data.username, sessionToken: data.session_token });
       return true;
     } catch {
+      if (authEpochRef.current === epoch) {
+        setAuthError("Unable to reach RideHub server. Check your connection and try again.");
+      }
       return false;
     }
   }, [persist]);
 
   const signup = useCallback(async (username: string, password: string) => {
     const epoch = ++authEpochRef.current;
+    setAuthError(null);
     try {
       const res = await fetch(`${API}/auth/signup`, {
         method: "POST",
@@ -247,9 +327,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: username.trim(), password }),
       });
-      if (authEpochRef.current !== epoch || !res.ok) return false;
+      if (authEpochRef.current !== epoch) return false;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        if (authEpochRef.current === epoch) {
+          setAuthError(extractBackendError(res.status, errBody, "signup"));
+        }
+        return false;
+      }
       const data = await res.json().catch(() => null);
-      if (authEpochRef.current !== epoch || !data?.id || !data?.username || !data?.session_token) {
+      if (authEpochRef.current !== epoch) return false;
+      if (!data?.id || !data?.username || !data?.session_token) {
+        setAuthError("Unexpected response from server. Please try again.");
         return false;
       }
       await apolloClient.clearStore().catch(() => {});
@@ -257,12 +346,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       persist({ id: data.id, username: data.username, sessionToken: data.session_token });
       return true;
     } catch {
+      if (authEpochRef.current === epoch) {
+        setAuthError("Unable to reach RideHub server. Check your connection and try again.");
+      }
       return false;
     }
   }, [persist]);
 
   const loginAsGuest = useCallback(() => {
     authEpochRef.current += 1;
+    setAuthError(null);
     const guest: User = { id: "guest", username: "Guest", sessionToken: "" };
     void apolloClient.clearStore().catch(() => {});
     setUser(guest);
@@ -273,12 +366,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginWithGoogle = useCallback((id: string, username: string, sessionToken: string) => {
     authEpochRef.current += 1;
+    setAuthError(null);
     void apolloClient.clearStore().catch(() => {});
     persist({ id, username, sessionToken });
   }, [persist]);
 
   const logout = useCallback(async () => {
     authEpochRef.current += 1;
+    setAuthError(null);
     setUser(null);
     setIsGuest(false);
     localStorage.removeItem(STORAGE_KEY);
@@ -295,8 +390,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const value = useMemo(
-    () => ({ user, isGuest, hydrated, login, signup, loginAsGuest, loginWithGoogle, logout }),
-    [user, isGuest, hydrated, login, signup, loginAsGuest, loginWithGoogle, logout]
+    () => ({
+      user,
+      isGuest,
+      hydrated,
+      authError,
+      clearAuthError,
+      refreshSession,
+      login,
+      signup,
+      loginAsGuest,
+      loginWithGoogle,
+      logout,
+    }),
+    [user, isGuest, hydrated, authError, clearAuthError, refreshSession, login, signup, loginAsGuest, loginWithGoogle, logout]
   );
 
   return (
