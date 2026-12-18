@@ -15,30 +15,31 @@ User opens RideHub
 │   Auth Check      │
 └───────┬───────────┘
         │  ridehub_user: try/catch on hydrate + cross-tab storage event;
-        │  corrupt JSON clears keys and resets auth state
+        │  background/cookie GET /auth/me verification with epoch race guard
         │
    ┌────┴─────┐
    │          │
 Not logged   Logged in
    │          │
    ▼          ▼
-/login      Home Page
+/login      Home Page (authenticated users visiting /login redirect to /profile or safe `next`)
    │
    ├── Guest  ──────────────────────────────────────────┐
    │   (instant, no backend, mock profile data)         │
    │                                                    │
-   ├── Google OAuth ──► /auth/google (backend) ─────────┤
+   ├── Google OAuth ──► /auth/google?next_origin=...    │
    │                    Google consent screen           │
    │                    /auth/google/callback           │
-   │                    redirect → /login?google_id=... │
+   │                    redirect → /login?oauth_code=...│
+   │                    POST /auth/exchange (single-use)│
    │                    loginWithGoogle() → context     │
    │                    redirect → /profile             │
    │                                                    │
    └── Username/Password                                │
-       wakeBackend() ping /health                       │
+       GET /health warmup ping on /login load           │
        POST /auth/login or /auth/signup                 │
-       JWT-free session stored in localStorage          │
-       redirect → /profile                             │
+       HMAC session_token (HttpOnly cookie + Bearer)    │
+       redirect → / (or safe `next`)                    │
                                                         │
                     ┌───────────────────────────────────┘
                     ▼
@@ -73,7 +74,7 @@ Not logged   Logged in
         │  → Uber, Ola,        │    based on real distance
         │    Rapido, Metro, Bus│
         │                      │
-        │  [Filter tabs]       │  Fastest / Cheapest / Eco / Public
+        │  [Filter tabs]       │  Fastest / Cheapest / Eco / Cars / Bikes / Autos / Public
         │  [Leaflet Map]       │  Road polyline overlay
         │  [Ride Cards]        │
         └──────────┬───────────┘
@@ -107,8 +108,8 @@ Not logged   Logged in
 | Maps | Leaflet + react-leaflet |
 | Location Search | Nominatim (OpenStreetMap) |
 | Road Routing | OSRM (via backend) |
-| Auth | Custom username/password + Google OAuth + Guest mode |
-| Auth State | React Context (AuthContext) with hydration guard |
+| Auth | Custom username/password (PBKDF2) + Google OAuth (`oauth_code` exchange) + Guest mode |
+| Auth State | React Context (`AuthContext`) with `/auth/me` verification, `authEpochRef` race guard & cookie restore |
 | Theme | next-themes with View Transition API ripple |
 | Mobile | Capacitor (Android) |
 
@@ -121,10 +122,11 @@ Not logged   Logged in
 - **Proximity-biased autocomplete** — Nominatim results sorted by distance to user
 - **My location** — one-tap geolocation fill for the From field
 - **Guest mode** — instant access with mock profile data, zero backend calls
-- **Google OAuth** — sign in with Google via backend redirect flow → redirects to `/profile`
-- **Username/Password auth** — signup and login with bcrypt-hashed passwords
-- **Hydration-safe auth guard** — profile page waits for localStorage hydration before redirecting
+- **Google OAuth** — sign in with Google via `/auth/google?next_origin=...` and single-use `POST /auth/exchange` → redirects to `/profile` (or safe relative `next`)
+- **Username/Password auth** — signup and login with PBKDF2-hashed passwords, client-side validation (`^[a-zA-Z0-9_.-]{3,50}$`, `g_` prefix reserved, 8+ char password), password visibility toggle, and inline backend error surfacing
+- **Hydration & `/auth/me` session sync** — verifies cached sessions in background, restores `HttpOnly` cookie sessions when `localStorage` is empty, and protects state transitions with `authEpochRef`
 - **Resilient `localStorage` auth** — `ridehub_user` is parsed inside `try/catch` on initial load and on cross-tab `storage` events; invalid JSON removes `ridehub_user` / `ridehub_guest` and resets state so the app does not throw
+- **Ride filters** — filter results across **Fastest**, **Cheapest**, **Eco-friendly**, **Cars**, **Bikes**, **Autos**, and **Public** transit
 - **Theme ripple** — light/dark toggle expands as a circle from the button using View Transition API
 - **Floating bottom nav** — pill-shaped dynamic island nav on mobile
 - **Scheduled rides** — pick a future date and time for later bookings
@@ -158,8 +160,12 @@ RideHub/
 │   └── use-nominatim.ts        # Debounced location search with proximity bias
 ├── lib/
 │   ├── api.ts                  # Centralized `NEXT_PUBLIC_API_URL` base for fetches
+│   ├── apollo-client.ts        # Apollo Client with auth header injection
+│   ├── redirects.ts            # Provider deep-links & offline fare fallback
+│   ├── ride-filters.ts         # Shared filter types, URL parsing & category matchers
 │   ├── mock-data.tsx           # Fallback ride recommendations
 │   └── utils.ts                # cn() and helpers
+├── tests/                      # Node test suites (`npm test`)
 └── types/
     ├── location.ts             # RideRecommendation, LocationResult types
     └── booking.ts              # Booking type
