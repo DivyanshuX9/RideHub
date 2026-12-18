@@ -12,6 +12,8 @@ import { Suspense, useEffect, useRef, useState } from "react";
 
 type Mode = "select" | "login" | "signup";
 
+const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{3,50}$/;
+
 function getSafeNextPath(rawNext: string | null): string {
   if (!rawNext) return "/profile";
   if (rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.includes("\\")) {
@@ -32,7 +34,17 @@ function GoogleIcon() {
 }
 
 function AuthPageInner() {
-  const { user, isGuest, hydrated, login, signup, loginAsGuest, loginWithGoogle } = useAuth();
+  const {
+    user,
+    isGuest,
+    hydrated,
+    authError,
+    clearAuthError,
+    login,
+    signup,
+    loginAsGuest,
+    loginWithGoogle,
+  } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [mode, setMode] = useState<Mode>("select");
@@ -77,6 +89,7 @@ function AuthPageInner() {
       exchangedCodeRef.current = oauthCode;
       setLoading(true);
       setError(null);
+      clearAuthError();
 
       (async () => {
         try {
@@ -140,15 +153,19 @@ function AuthPageInner() {
     } else if (oauthError) {
       setError("Authentication failed. Please try again.");
     }
-  }, [searchParams, loginWithGoogle, router]);
+  }, [searchParams, loginWithGoogle, clearAuthError, router]);
 
   const handleGuestLogin = () => {
+    setError(null);
+    clearAuthError();
     authRedirectRef.current = true;
     loginAsGuest();
     go("/");
   };
 
   const handleGoogleLogin = () => {
+    setError(null);
+    clearAuthError();
     const nextOrigin = encodeURIComponent(window.location.origin);
     window.location.href = `${API}/auth/google?next_origin=${nextOrigin}`;
   };
@@ -156,15 +173,48 @@ function AuthPageInner() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setLoading(true);
-    let ok = false;
-    if (mode === "login") {
-      ok = await login(username, password);
-      if (!ok) setError("Invalid username or password");
-    } else {
-      ok = await signup(username, password);
-      if (!ok) setError("Could not create account. Use 3-50 valid characters and an 8+ character password.");
+    clearAuthError();
+
+    const trimmedUsername = username.trim();
+    if (!trimmedUsername) {
+      setError("Please enter your username.");
+      return;
     }
+
+    if (mode === "signup") {
+      if (trimmedUsername.toLowerCase().startsWith("g_")) {
+        setError("Username cannot start with reserved prefix 'g_'.");
+        return;
+      }
+      if (!USERNAME_PATTERN.test(trimmedUsername)) {
+        setError("Username must be 3-50 characters using letters, numbers, '.', '_', or '-'.");
+        return;
+      }
+      if (password.length < 8) {
+        setError("Password must be at least 8 characters long.");
+        return;
+      }
+      if (password.length > 128) {
+        setError("Password must be 128 characters or fewer.");
+        return;
+      }
+    } else {
+      if (trimmedUsername.length > 50) {
+        setError("Username must be 50 characters or fewer.");
+        return;
+      }
+      if (!password) {
+        setError("Please enter your password.");
+        return;
+      }
+    }
+
+    setLoading(true);
+    const ok =
+      mode === "login"
+        ? await login(trimmedUsername, password)
+        : await signup(trimmedUsername, password);
+    if (!isMountedRef.current) return;
     setLoading(false);
     if (ok) {
       authRedirectRef.current = true;
@@ -172,6 +222,8 @@ function AuthPageInner() {
       go(nextParam ? getSafeNextPath(nextParam) : "/");
     }
   };
+
+  const displayedError = error ?? authError;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-4">
@@ -194,9 +246,12 @@ function AuthPageInner() {
                   <CardTitle className="text-center text-lg">How do you want to continue?</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-3">
-                  {error && (
-                    <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                      {error}
+                  {displayedError && (
+                    <p
+                      role="alert"
+                      className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                    >
+                      {displayedError}
                     </p>
                   )}
                   {/* Google */}
@@ -227,7 +282,7 @@ function AuthPageInner() {
 
                   {/* Login */}
                   <button
-                    onClick={() => { setMode("login"); setError(null); }}
+                    onClick={() => { setMode("login"); setError(null); clearAuthError(); }}
                     className="group flex items-start gap-4 rounded-xl border border-border p-4 hover:bg-accent transition-colors text-left"
                   >
                     <div className="mt-0.5 h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -241,7 +296,7 @@ function AuthPageInner() {
 
                   {/* Signup */}
                   <button
-                    onClick={() => { setMode("signup"); setError(null); }}
+                    onClick={() => { setMode("signup"); setError(null); clearAuthError(); }}
                     className="group flex items-start gap-4 rounded-xl border border-primary/40 p-4 hover:bg-primary/5 transition-colors text-left"
                   >
                     <div className="mt-0.5 h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -268,7 +323,7 @@ function AuthPageInner() {
                     <Input
                       placeholder="Username"
                       value={username}
-                      onChange={e => setUsername(e.target.value)}
+                      onChange={e => { setUsername(e.target.value); if (error) setError(null); if (authError) clearAuthError(); }}
                       required
                       autoFocus
                     />
@@ -276,11 +331,18 @@ function AuthPageInner() {
                       type="password"
                       placeholder={mode === "signup" ? "Password (min 8 characters)" : "Password"}
                       value={password}
-                      onChange={e => setPassword(e.target.value)}
+                      onChange={e => { setPassword(e.target.value); if (error) setError(null); if (authError) clearAuthError(); }}
                       minLength={mode === "signup" ? 8 : 1}
                       required
                     />
-                    {error && <p className="text-sm text-destructive">{error}</p>}
+                    {displayedError && (
+                      <p
+                        role="alert"
+                        className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                      >
+                        {displayedError}
+                      </p>
+                    )}
                     <Button type="submit" className="w-full" disabled={loading}>
                       {loading ? (
                         <span className="inline-flex items-center gap-2">
@@ -295,7 +357,7 @@ function AuthPageInner() {
                   </form>
                   <button
                     className="mt-4 text-sm text-muted-foreground hover:text-foreground transition-colors"
-                    onClick={() => { setMode("select"); setError(null); setUsername(""); setPassword(""); }}
+                    onClick={() => { setMode("select"); setError(null); clearAuthError(); setUsername(""); setPassword(""); }}
                   >
                     ← Back
                   </button>
