@@ -25,12 +25,15 @@ import {
   computeFallbackRideOptions,
   isSafeRedirectUrl,
 } from '@/lib/redirects';
+import { applyRideFilter, FilterType } from '@/lib/ride-filters';
 import { useMutation } from '@apollo/client/react';
 import {
   AlertCircle,
+  Bike,
   BookmarkCheck,
   Bus,
   Car,
+  CarFront,
   Check,
   Clock,
   ExternalLink,
@@ -60,7 +63,7 @@ export interface RideOption {
 }
 
 interface ResultsListProps {
-  filter: 'fastest' | 'cheapest' | 'eco' | 'public';
+  filter: FilterType;
   rides?: RideOption[];
   busRoutes?: GraphQLBusRouteMatch[];
   selectedBusRouteIdx?: number | null;
@@ -97,25 +100,51 @@ function getServiceIcon(service: string) {
   }
 }
 
-function applyFilter(rides: RideOption[], filter: string): RideOption[] {
+function getEmptyStateContent(filter: FilterType): { title: string; description: string; icon: React.ReactNode } {
   switch (filter) {
-    case 'fastest':
-      return [...rides].filter((r) => !r.is_public).sort((a, b) => a.estimated_time - b.estimated_time);
-    case 'cheapest':
-      return [...rides].filter((r) => !r.is_public).sort((a, b) => a.estimated_price - b.estimated_price);
+    case 'cars':
+      return {
+        title: 'No car options available',
+        description: 'No car or cab rides matched this route. Try switching to Fastest or Cheapest.',
+        icon: <Car className="h-8 w-8 text-muted-foreground" />,
+      };
+    case 'bikes':
+      return {
+        title: 'No bike options available',
+        description: 'No bike or two-wheeler rides matched this route. Try switching to Autos or Fastest.',
+        icon: <Bike className="h-8 w-8 text-muted-foreground" />,
+      };
+    case 'autos':
+      return {
+        title: 'No auto options available',
+        description: 'No auto-rickshaw rides matched this route. Try switching to Cars or Fastest.',
+        icon: <CarFront className="h-8 w-8 text-muted-foreground" />,
+      };
     case 'eco':
-      return rides.filter((r) => r.eco_friendly);
+      return {
+        title: 'No eco-friendly options available',
+        description: 'No eco-friendly rides matched this route. Try switching to Fastest or Cheapest.',
+        icon: <Zap className="h-8 w-8 text-muted-foreground" />,
+      };
     case 'public':
-      return rides.filter((r) => r.is_public);
+      return {
+        title: 'No public transport available',
+        description: 'No public transit options matched this route.',
+        icon: <Bus className="h-8 w-8 text-muted-foreground" />,
+      };
     default:
-      return rides;
+      return {
+        title: 'No ride options found',
+        description: 'No ride options found for this filter.',
+        icon: <Car className="h-8 w-8 text-muted-foreground" />,
+      };
   }
 }
 
 interface RideOptionCardProps {
   option: RideOption;
   index: number;
-  filter: 'fastest' | 'cheapest' | 'eco' | 'public';
+  filter: FilterType;
   status: 'idle' | 'booking' | 'booked' | 'error';
   usingOfflineFallback: boolean;
   from: string;
@@ -426,13 +455,16 @@ export function ResultsList({
     );
   }
 
-  const filtered = applyFilter(source, filter);
+  const filtered = applyRideFilter(source, filter);
 
   if (filtered.length === 0) {
+    const emptyState = getEmptyStateContent(filter);
     return (
       <Card className="border-dashed">
-        <CardContent className="p-6 flex flex-col items-center justify-center text-center gap-3">
-          <p className="text-muted-foreground">No ride options found for this filter.</p>
+        <CardContent className="p-8 flex flex-col items-center justify-center text-center gap-2">
+          {emptyState.icon}
+          <p className="font-semibold">{emptyState.title}</p>
+          <p className="text-sm text-muted-foreground">{emptyState.description}</p>
         </CardContent>
       </Card>
     );

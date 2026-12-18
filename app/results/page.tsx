@@ -16,24 +16,16 @@ import {
   TripSearchVariables,
 } from '@/lib/graphql/operations';
 import { computeFallbackTransitSummary } from '@/lib/redirects';
+import { FilterType, parseFilterParam } from '@/lib/ride-filters';
 import { useQuery } from '@apollo/client/react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
-
-type FilterType = 'fastest' | 'cheapest' | 'eco' | 'public';
 
 function parseFiniteCoord(raw: string, min: number, max: number): number | null {
   if (!raw) return null;
   const num = parseFloat(raw);
   if (!Number.isFinite(num) || num < min || num > max) return null;
   return num;
-}
-
-function parseFilterParam(raw: string | null): FilterType {
-  if (raw === 'fastest' || raw === 'cheapest' || raw === 'eco' || raw === 'public') {
-    return raw;
-  }
-  return 'fastest';
 }
 
 export default function ResultsPage() {

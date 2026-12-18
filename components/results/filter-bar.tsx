@@ -7,12 +7,13 @@ import {
     TooltipProvider,
     TooltipTrigger
 } from '@/components/ui/tooltip';
+import { FilterType } from '@/lib/ride-filters';
 import { motion } from 'framer-motion';
-import { Bus, Clock, IndianRupee, List, Map, Zap } from 'lucide-react';
+import { Bike, Bus, Car, CarFront, Clock, IndianRupee, List, Map, Zap } from 'lucide-react';
 
 interface FilterBarProps {
-  activeFilter: 'fastest' | 'cheapest' | 'eco' | 'public';
-  setActiveFilter: (filter: 'fastest' | 'cheapest' | 'eco' | 'public') => void;
+  activeFilter: FilterType;
+  setActiveFilter: (filter: FilterType) => void;
   showMap: boolean;
   setShowMap: (show: boolean) => void;
   showPublicOption: boolean;
@@ -39,6 +40,7 @@ export function FilterBar({
               <Button
                 variant={activeFilter === 'fastest' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={activeFilter === 'fastest'}
                 onClick={() => setActiveFilter('fastest')}
                 className="shrink-0"
               >
@@ -58,6 +60,7 @@ export function FilterBar({
               <Button
                 variant={activeFilter === 'cheapest' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={activeFilter === 'cheapest'}
                 onClick={() => setActiveFilter('cheapest')}
                 className="shrink-0"
               >
@@ -77,6 +80,7 @@ export function FilterBar({
               <Button
                 variant={activeFilter === 'eco' ? 'default' : 'outline'}
                 size="sm"
+                aria-pressed={activeFilter === 'eco'}
                 onClick={() => setActiveFilter('eco')}
                 className="shrink-0"
               >
@@ -89,6 +93,67 @@ export function FilterBar({
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
+
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={activeFilter === 'cars' ? 'default' : 'outline'}
+                size="sm"
+                aria-pressed={activeFilter === 'cars'}
+                onClick={() => setActiveFilter('cars')}
+                className="shrink-0"
+              >
+                <Car className="h-4 w-4 mr-2" />
+                Cars
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>Show only car &amp; cab rides</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={activeFilter === 'bikes' ? 'default' : 'outline'}
+                size="sm"
+                aria-pressed={activeFilter === 'bikes'}
+                onClick={() => setActiveFilter('bikes')}
+                className="shrink-0"
+              >
+                <Bike className="h-4 w-4 mr-2" />
+                Bikes
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>Show only bike &amp; two-wheeler rides</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={activeFilter === 'autos' ? 'default' : 'outline'}
+                size="sm"
+                aria-pressed={activeFilter === 'autos'}
+                onClick={() => setActiveFilter('autos')}
+                className="shrink-0"
+              >
+                <CarFront className="h-4 w-4 mr-2" />
+                Autos
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>Show only auto-rickshaw rides</p>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+
         {showPublicOption && (
           <TooltipProvider>
             <Tooltip>
@@ -96,6 +161,7 @@ export function FilterBar({
                 <Button
                   variant={activeFilter === 'public' ? 'default' : 'outline'}
                   size="sm"
+                  aria-pressed={activeFilter === 'public'}
                   onClick={() => setActiveFilter('public')}
                   className="shrink-0"
                 >
