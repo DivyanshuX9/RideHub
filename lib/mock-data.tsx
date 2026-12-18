@@ -2,6 +2,7 @@ import { NammaYatriLogo } from '@/components/logos/NammaYatriLogo';
 import { OlaLogo } from '@/components/logos/OlaLogo';
 import { RapidoLogo } from '@/components/logos/RapidoLogo';
 import { UberLogo } from '@/components/logos/UberLogo';
+import { FilterType, isAuto, isBike, isCar } from '@/lib/ride-filters';
 import { Booking } from '@/types/booking';
 import { Location, RideOption } from '@/types/location';
 import { Bike, Bus, Car, Train, Zap } from 'lucide-react';
@@ -232,14 +233,41 @@ export const getIconByName = (iconName: string): JSX.Element => {
 };
 
 // Helper function to filter ride options
-export const filterRideOptions = (filter: 'fastest' | 'cheapest' | 'eco'): RideOption[] => {
+export const filterRideOptions = (filter: FilterType): RideOption[] => {
+  const toFilterable = (option: RideOption) => ({
+    service: option.service,
+    type: option.type,
+    estimated_time: option.estimatedTime,
+    estimated_price: option.estimatedPrice,
+    eco_friendly: option.ecoFriendly,
+    is_public: option.type.trim().toLowerCase() === 'public',
+  });
+
   switch (filter) {
     case 'fastest':
-      return [...rideOptions].sort((a, b) => a.estimatedTime - b.estimatedTime);
+      return [...rideOptions]
+        .filter((option) => !toFilterable(option).is_public)
+        .sort((a, b) => a.estimatedTime - b.estimatedTime || a.estimatedPrice - b.estimatedPrice);
     case 'cheapest':
-      return [...rideOptions].sort((a, b) => a.estimatedPrice - b.estimatedPrice);
+      return [...rideOptions]
+        .filter((option) => !toFilterable(option).is_public)
+        .sort((a, b) => a.estimatedPrice - b.estimatedPrice || a.estimatedTime - b.estimatedTime);
     case 'eco':
-      return rideOptions.filter(option => option.ecoFriendly);
+      return rideOptions.filter((option) => option.ecoFriendly);
+    case 'public':
+      return rideOptions.filter((option) => toFilterable(option).is_public);
+    case 'cars':
+      return rideOptions
+        .filter((option) => isCar(toFilterable(option)))
+        .sort((a, b) => a.estimatedPrice - b.estimatedPrice || a.estimatedTime - b.estimatedTime);
+    case 'bikes':
+      return rideOptions
+        .filter((option) => isBike(toFilterable(option)))
+        .sort((a, b) => a.estimatedPrice - b.estimatedPrice || a.estimatedTime - b.estimatedTime);
+    case 'autos':
+      return rideOptions
+        .filter((option) => isAuto(toFilterable(option)))
+        .sort((a, b) => a.estimatedPrice - b.estimatedPrice || a.estimatedTime - b.estimatedTime);
     default:
       return rideOptions;
   }
