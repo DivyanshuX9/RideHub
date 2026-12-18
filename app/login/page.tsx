@@ -86,18 +86,40 @@ function AuthPageInner() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ code: oauthCode }),
           });
+          const data = await res.json().catch(() => null);
           if (!res.ok) {
-            throw new Error("OAuth code exchange failed");
+            const detail =
+              data && typeof data.detail === "string" && data.detail.trim()
+                ? data.detail.trim()
+                : "Google login session expired or invalid. Please try again.";
+            throw new Error(detail);
           }
-          const data = await res.json();
-          if (isMountedRef.current && data?.id && data?.username && data?.session_token) {
+          if (
+            !data ||
+            typeof data.id !== "string" ||
+            !data.id ||
+            typeof data.username !== "string" ||
+            !data.username ||
+            typeof data.session_token !== "string" ||
+            !data.session_token
+          ) {
+            throw new Error("Invalid OAuth response from server. Please try again.");
+          }
+          if (isMountedRef.current) {
             authRedirectRef.current = true;
             loginWithGoogle(data.id, data.username, data.session_token);
             router.replace(getSafeNextPath(searchParams.get("next")));
           }
-        } catch {
+        } catch (err) {
           if (isMountedRef.current) {
-            setError("Google login session expired or invalid. Please try again.");
+            setError(
+              err instanceof Error && err.message
+                ? err.message
+                : "Google login session expired or invalid. Please try again."
+            );
+            if (typeof window !== "undefined") {
+              window.history.replaceState(null, "", "/login");
+            }
           }
         } finally {
           if (isMountedRef.current) setLoading(false);
