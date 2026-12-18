@@ -12,6 +12,14 @@ import { Suspense, useEffect, useRef, useState } from "react";
 
 type Mode = "select" | "login" | "signup";
 
+function getSafeNextPath(rawNext: string | null): string {
+  if (!rawNext) return "/profile";
+  if (rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.includes("\\")) {
+    return rawNext;
+  }
+  return "/profile";
+}
+
 function GoogleIcon() {
   return (
     <svg className="h-4 w-4 mr-2" viewBox="0 0 24 24">
@@ -24,7 +32,7 @@ function GoogleIcon() {
 }
 
 function AuthPageInner() {
-  const { login, signup, loginAsGuest, loginWithGoogle } = useAuth();
+  const { user, isGuest, hydrated, login, signup, loginAsGuest, loginWithGoogle } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [mode, setMode] = useState<Mode>("select");
@@ -34,6 +42,7 @@ function AuthPageInner() {
   const [loading, setLoading] = useState(false);
   const exchangedCodeRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
+  const authRedirectRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -43,6 +52,23 @@ function AuthPageInner() {
   }, []);
 
   const go = (path: string) => router.push(path);
+
+  // Redirect already-authenticated non-guest users away from /login
+  useEffect(() => {
+    if (authRedirectRef.current) return;
+    if (
+      hydrated &&
+      user &&
+      !isGuest &&
+      !loading &&
+      !error &&
+      !searchParams.get("oauth_code") &&
+      !searchParams.get("error")
+    ) {
+      authRedirectRef.current = true;
+      router.replace(getSafeNextPath(searchParams.get("next")));
+    }
+  }, [hydrated, user, isGuest, loading, error, searchParams, router]);
 
   // Handle Google OAuth callback (single-use oauth_code exchange + OAuth errors)
   useEffect(() => {
@@ -65,8 +91,9 @@ function AuthPageInner() {
           }
           const data = await res.json();
           if (isMountedRef.current && data?.id && data?.username && data?.session_token) {
+            authRedirectRef.current = true;
             loginWithGoogle(data.id, data.username, data.session_token);
-            router.replace("/profile");
+            router.replace(getSafeNextPath(searchParams.get("next")));
           }
         } catch {
           if (isMountedRef.current) {
@@ -94,6 +121,7 @@ function AuthPageInner() {
   }, [searchParams, loginWithGoogle, router]);
 
   const handleGuestLogin = () => {
+    authRedirectRef.current = true;
     loginAsGuest();
     go("/");
   };
@@ -115,7 +143,11 @@ function AuthPageInner() {
       if (!ok) setError("Could not create account. Use 3-50 valid characters and an 8+ character password.");
     }
     setLoading(false);
-    if (ok) go("/");
+    if (ok) {
+      authRedirectRef.current = true;
+      const nextParam = searchParams.get("next");
+      go(nextParam ? getSafeNextPath(nextParam) : "/");
+    }
   };
 
   return (
