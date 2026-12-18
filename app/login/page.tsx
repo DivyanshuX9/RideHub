@@ -127,7 +127,8 @@ function AuthPageInner() {
   };
 
   const handleGoogleLogin = () => {
-    window.location.href = `${API}/auth/google`;
+    const nextOrigin = encodeURIComponent(window.location.origin);
+    window.location.href = `${API}/auth/google?next_origin=${nextOrigin}`;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
