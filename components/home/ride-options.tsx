@@ -2,17 +2,26 @@
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { FilterType } from '@/lib/ride-filters';
 import { motion } from 'framer-motion';
-import { Bike, Bus, Car, Train, Zap } from 'lucide-react';
+import { Bike, Bus, Car, LucideIcon, Train, Zap } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
-const rideTypes = [
+interface RideCategoryOption {
+  name: string;
+  icon: LucideIcon;
+  description: string;
+  services: string[];
+  filter: FilterType;
+}
+
+const rideTypes: RideCategoryOption[] = [
   {
     name: 'Car & Auto',
     icon: Car,
     description: 'Private cabs & zero-commission autos',
     services: ['Uber', 'Ola', 'Namma Yatri'],
-    filter: 'fastest',
+    filter: 'cars',
   },
   {
     name: 'Bus',
@@ -33,7 +42,7 @@ const rideTypes = [
     icon: Bike,
     description: 'Quick two-wheeler rides',
     services: ['Rapido', 'Bike Taxi'],
-    filter: 'eco',
+    filter: 'bikes',
   },
   {
     name: 'Eco & Transit',
