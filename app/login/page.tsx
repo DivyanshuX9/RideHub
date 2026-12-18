@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { AnimatePresence, motion } from "framer-motion";
-import { Car, User, Zap } from "lucide-react";
+import { Car, Eye, EyeOff, User, Zap } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 
@@ -24,7 +24,7 @@ function getSafeNextPath(rawNext: string | null): string {
 
 function GoogleIcon() {
   return (
-    <svg className="h-4 w-4 mr-2" viewBox="0 0 24 24">
+    <svg className="h-4 w-4 mr-2" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
       <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
       <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
@@ -50,6 +50,7 @@ function AuthPageInner() {
   const [mode, setMode] = useState<Mode>("select");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const exchangedCodeRef = useRef<string | null>(null);
@@ -282,7 +283,9 @@ function AuthPageInner() {
 
                   {/* Login */}
                   <button
-                    onClick={() => { setMode("login"); setError(null); clearAuthError(); }}
+                    type="button"
+                    onClick={() => { setMode("login"); setError(null); clearAuthError(); setShowPassword(false); }}
+                    disabled={loading}
                     className="group flex items-start gap-4 rounded-xl border border-border p-4 hover:bg-accent transition-colors text-left"
                   >
                     <div className="mt-0.5 h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -296,7 +299,9 @@ function AuthPageInner() {
 
                   {/* Signup */}
                   <button
-                    onClick={() => { setMode("signup"); setError(null); clearAuthError(); }}
+                    type="button"
+                    onClick={() => { setMode("signup"); setError(null); clearAuthError(); setShowPassword(false); }}
+                    disabled={loading}
                     className="group flex items-start gap-4 rounded-xl border border-primary/40 p-4 hover:bg-primary/5 transition-colors text-left"
                   >
                     <div className="mt-0.5 h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
@@ -319,22 +324,62 @@ function AuthPageInner() {
                   <CardTitle>{mode === "login" ? "Log In" : "Create Account"}</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <form onSubmit={handleSubmit} className="space-y-4">
-                    <Input
-                      placeholder="Username"
-                      value={username}
-                      onChange={e => { setUsername(e.target.value); if (error) setError(null); if (authError) clearAuthError(); }}
-                      required
-                      autoFocus
-                    />
-                    <Input
-                      type="password"
-                      placeholder={mode === "signup" ? "Password (min 8 characters)" : "Password"}
-                      value={password}
-                      onChange={e => { setPassword(e.target.value); if (error) setError(null); if (authError) clearAuthError(); }}
-                      minLength={mode === "signup" ? 8 : 1}
-                      required
-                    />
+                  <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+                    <div className="space-y-1.5">
+                      <label htmlFor="auth-username" className="text-sm font-medium leading-none">
+                        Username
+                      </label>
+                      <Input
+                        id="auth-username"
+                        name="username"
+                        type="text"
+                        placeholder={mode === "signup" ? "3-50 characters (letters, numbers, ._-)" : "Username"}
+                        value={username}
+                        onChange={(e) => {
+                          setUsername(e.target.value);
+                          if (error) setError(null);
+                          if (authError) clearAuthError();
+                        }}
+                        autoComplete="username"
+                        maxLength={50}
+                        required
+                        autoFocus
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="auth-password" className="text-sm font-medium leading-none">
+                        Password
+                      </label>
+                      <div className="relative">
+                        <Input
+                          id="auth-password"
+                          name="password"
+                          type={showPassword ? "text" : "password"}
+                          placeholder={mode === "signup" ? "Password (min 8 characters)" : "Password"}
+                          value={password}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            if (error) setError(null);
+                            if (authError) clearAuthError();
+                          }}
+                          autoComplete={mode === "login" ? "current-password" : "new-password"}
+                          minLength={mode === "signup" ? 8 : 1}
+                          maxLength={128}
+                          required
+                          className="pr-10"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                          aria-pressed={showPassword}
+                          className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
                     {displayedError && (
                       <p
                         role="alert"
@@ -357,7 +402,7 @@ function AuthPageInner() {
                   </form>
                   <button
                     className="mt-4 text-sm text-muted-foreground hover:text-foreground transition-colors"
-                    onClick={() => { setMode("select"); setError(null); clearAuthError(); setUsername(""); setPassword(""); }}
+                    onClick={() => { setMode("select"); setError(null); clearAuthError(); setShowPassword(false); setUsername(""); setPassword(""); }}
                   >
                     ← Back
                   </button>
