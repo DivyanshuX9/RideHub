@@ -64,6 +64,11 @@ function AuthPageInner() {
     };
   }, []);
 
+  // Warm up backend serverless/Render instance on login page load
+  useEffect(() => {
+    fetch(`${API}/health`, { method: "GET" }).catch(() => {});
+  }, []);
+
   const go = (path: string) => router.push(path);
 
   // Redirect already-authenticated non-guest users away from /login
@@ -157,6 +162,7 @@ function AuthPageInner() {
   }, [searchParams, loginWithGoogle, clearAuthError, router]);
 
   const handleGuestLogin = () => {
+    if (loading) return;
     setError(null);
     clearAuthError();
     authRedirectRef.current = true;
@@ -165,14 +171,28 @@ function AuthPageInner() {
   };
 
   const handleGoogleLogin = () => {
+    if (loading) return;
     setError(null);
     clearAuthError();
     const nextOrigin = encodeURIComponent(window.location.origin);
     window.location.href = `${API}/auth/google?next_origin=${nextOrigin}`;
   };
 
+  const switchMode = (nextMode: Mode) => {
+    setMode(nextMode);
+    setError(null);
+    clearAuthError();
+    setShowPassword(false);
+    if (nextMode === "select") {
+      setUsername("");
+      setPassword("");
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+
     setError(null);
     clearAuthError();
 
@@ -215,8 +235,10 @@ function AuthPageInner() {
       mode === "login"
         ? await login(trimmedUsername, password)
         : await signup(trimmedUsername, password);
+
     if (!isMountedRef.current) return;
     setLoading(false);
+
     if (ok) {
       authRedirectRef.current = true;
       const nextParam = searchParams.get("next");
@@ -268,6 +290,7 @@ function AuthPageInner() {
 
                   {/* Guest */}
                   <button
+                    type="button"
                     onClick={handleGuestLogin}
                     disabled={loading}
                     className="group flex items-start gap-4 rounded-xl border border-border p-4 hover:bg-accent transition-colors text-left"
@@ -284,7 +307,7 @@ function AuthPageInner() {
                   {/* Login */}
                   <button
                     type="button"
-                    onClick={() => { setMode("login"); setError(null); clearAuthError(); setShowPassword(false); }}
+                    onClick={() => switchMode("login")}
                     disabled={loading}
                     className="group flex items-start gap-4 rounded-xl border border-border p-4 hover:bg-accent transition-colors text-left"
                   >
@@ -300,7 +323,7 @@ function AuthPageInner() {
                   {/* Signup */}
                   <button
                     type="button"
-                    onClick={() => { setMode("signup"); setError(null); clearAuthError(); setShowPassword(false); }}
+                    onClick={() => switchMode("signup")}
                     disabled={loading}
                     className="group flex items-start gap-4 rounded-xl border border-primary/40 p-4 hover:bg-primary/5 transition-colors text-left"
                   >
@@ -380,6 +403,7 @@ function AuthPageInner() {
                         </button>
                       </div>
                     </div>
+
                     {displayedError && (
                       <p
                         role="alert"
@@ -388,6 +412,7 @@ function AuthPageInner() {
                         {displayedError}
                       </p>
                     )}
+
                     <Button type="submit" className="w-full" disabled={loading}>
                       {loading ? (
                         <span className="inline-flex items-center gap-2">
@@ -400,12 +425,23 @@ function AuthPageInner() {
                       ) : mode === "login" ? "Log In" : "Sign Up"}
                     </Button>
                   </form>
-                  <button
-                    className="mt-4 text-sm text-muted-foreground hover:text-foreground transition-colors"
-                    onClick={() => { setMode("select"); setError(null); clearAuthError(); setShowPassword(false); setUsername(""); setPassword(""); }}
-                  >
-                    ← Back
-                  </button>
+
+                  <div className="mt-4 flex items-center justify-between text-sm">
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground transition-colors"
+                      onClick={() => switchMode("select")}
+                    >
+                      ← Back
+                    </button>
+                    <button
+                      type="button"
+                      className="text-primary hover:underline font-medium"
+                      onClick={() => switchMode(mode === "login" ? "signup" : "login")}
+                    >
+                      {mode === "login" ? "Need an account? Sign up" : "Already have an account? Log in"}
+                    </button>
+                  </div>
                 </CardContent>
               </Card>
             </motion.div>
