@@ -1,5 +1,5 @@
 "use client";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import API from "@/lib/api";
 import { apolloClient } from "@/lib/apollo-client";
 
@@ -29,28 +29,133 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [isGuest, setIsGuest] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const authEpochRef = useRef(0);
+
+  const persist = useCallback((u: User) => {
+    setUser(u);
+    setIsGuest(false);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
+    localStorage.removeItem(GUEST_KEY);
+  }, []);
+
+  const clearClientSession = useCallback(() => {
+    setUser(null);
+    setIsGuest(false);
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(GUEST_KEY);
+    void apolloClient.clearStore().catch(() => {});
+  }, []);
+
+  const verifyWithBackend = useCallback(
+    async (cachedUser: User | null, externalSignal?: AbortSignal) => {
+      const epoch = authEpochRef.current;
+      try {
+        const headers: Record<string, string> = {};
+        if (cachedUser?.sessionToken) {
+          headers["Authorization"] = `Bearer ${cachedUser.sessionToken}`;
+        }
+
+        const res = await fetch(`${API}/auth/me`, {
+          method: "GET",
+          credentials: "include",
+          headers,
+          signal: externalSignal,
+        });
+
+        if (authEpochRef.current !== epoch) return;
+
+        if (res.status === 401) {
+          clearClientSession();
+          return;
+        }
+
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (authEpochRef.current !== epoch) return;
+          if (data && typeof data.id === "string" && data.id) {
+            const nextUsername =
+              typeof data.username === "string" && data.username.trim()
+                ? data.username
+                : cachedUser?.username || "User";
+            const nextToken =
+              typeof data.session_token === "string" && data.session_token
+                ? data.session_token
+                : cachedUser?.sessionToken ?? "";
+            const synced: User = {
+              id: data.id,
+              username: nextUsername,
+              sessionToken: nextToken,
+            };
+            if (
+              !cachedUser ||
+              cachedUser.id !== synced.id ||
+              cachedUser.username !== synced.username ||
+              cachedUser.sessionToken !== synced.sessionToken
+            ) {
+              persist(synced);
+            }
+          }
+        }
+      } catch {
+        // Preserve cached localStorage session on network/timeout errors
+      }
+    },
+    [clearClientSession, persist]
+  );
 
   useEffect(() => {
+    const controller = new AbortController();
+    let parsedUser: User | null = null;
+    let guestFlag = false;
+
     try {
+      guestFlag = localStorage.getItem(GUEST_KEY) === "1";
       const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) setUser(JSON.parse(stored));
-      if (localStorage.getItem(GUEST_KEY) === "1") setIsGuest(true);
+      if (stored) {
+        parsedUser = JSON.parse(stored) as User;
+      }
     } catch {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(GUEST_KEY);
+      parsedUser = null;
+      guestFlag = false;
     }
+
+    const hasCachedGuest = guestFlag || parsedUser?.id === "guest";
+    if (hasCachedGuest) {
+      const guestUser: User =
+        parsedUser && parsedUser.id === "guest"
+          ? parsedUser
+          : { id: "guest", username: "Guest", sessionToken: "" };
+      setUser(guestUser);
+      setIsGuest(true);
+      setHydrated(true);
+      return () => controller.abort();
+    }
+
+    if (parsedUser && typeof parsedUser.id === "string" && parsedUser.id) {
+      setUser(parsedUser);
+      setIsGuest(false);
+      setHydrated(true);
+      void verifyWithBackend(parsedUser, controller.signal);
+      return () => controller.abort();
+    }
+
     setHydrated(true);
-  }, []);
+    return () => controller.abort();
+  }, [verifyWithBackend]);
 
   useEffect(() => {
     const handle = (e: StorageEvent) => {
       if (e.key === null) {
+        authEpochRef.current += 1;
         setUser(null);
         setIsGuest(false);
         void apolloClient.clearStore().catch(() => {});
         return;
       }
       if (e.key === STORAGE_KEY) {
+        authEpochRef.current += 1;
         void apolloClient.clearStore().catch(() => {});
         if (!e.newValue) {
           setUser(null);
@@ -62,30 +167,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(null);
         }
       }
-      if (e.key === GUEST_KEY) setIsGuest(e.newValue === "1");
+      if (e.key === GUEST_KEY) {
+        authEpochRef.current += 1;
+        setIsGuest(e.newValue === "1");
+      }
     };
     window.addEventListener("storage", handle);
     return () => window.removeEventListener("storage", handle);
   }, []);
 
-  const persist = useCallback((u: User) => {
-    setUser(u);
-    setIsGuest(false);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
-    localStorage.removeItem(GUEST_KEY);
-  }, []);
-
   const login = useCallback(async (username: string, password: string) => {
+    const epoch = ++authEpochRef.current;
     try {
       const res = await fetch(`${API}/auth/login`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username: username.trim(), password }),
       });
-      if (!res.ok) return false;
-      const data = await res.json();
+      if (authEpochRef.current !== epoch || !res.ok) return false;
+      const data = await res.json().catch(() => null);
+      if (authEpochRef.current !== epoch || !data?.id || !data?.username || !data?.session_token) {
+        return false;
+      }
       await apolloClient.clearStore().catch(() => {});
+      if (authEpochRef.current !== epoch) return false;
       persist({ id: data.id, username: data.username, sessionToken: data.session_token });
       return true;
     } catch {
@@ -94,16 +200,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [persist]);
 
   const signup = useCallback(async (username: string, password: string) => {
+    const epoch = ++authEpochRef.current;
     try {
       const res = await fetch(`${API}/auth/signup`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username: username.trim(), password }),
       });
-      if (!res.ok) return false;
-      const data = await res.json();
+      if (authEpochRef.current !== epoch || !res.ok) return false;
+      const data = await res.json().catch(() => null);
+      if (authEpochRef.current !== epoch || !data?.id || !data?.username || !data?.session_token) {
+        return false;
+      }
       await apolloClient.clearStore().catch(() => {});
+      if (authEpochRef.current !== epoch) return false;
       persist({ id: data.id, username: data.username, sessionToken: data.session_token });
       return true;
     } catch {
@@ -112,6 +223,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [persist]);
 
   const loginAsGuest = useCallback(() => {
+    authEpochRef.current += 1;
     const guest: User = { id: "guest", username: "Guest", sessionToken: "" };
     void apolloClient.clearStore().catch(() => {});
     setUser(guest);
@@ -121,11 +233,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const loginWithGoogle = useCallback((id: string, username: string, sessionToken: string) => {
+    authEpochRef.current += 1;
     void apolloClient.clearStore().catch(() => {});
     persist({ id, username, sessionToken });
   }, [persist]);
 
   const logout = useCallback(async () => {
+    authEpochRef.current += 1;
+    setUser(null);
+    setIsGuest(false);
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(GUEST_KEY);
     try {
       await fetch(`${API}/auth/logout`, {
         method: "POST",
@@ -134,10 +252,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // Clear client state even if backend logout request fails
     }
-    setUser(null);
-    setIsGuest(false);
-    localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(GUEST_KEY);
     await apolloClient.clearStore().catch(() => {});
   }, []);
 
