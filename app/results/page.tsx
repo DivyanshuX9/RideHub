@@ -70,9 +70,7 @@ function ResultsPageContent() {
   const [time, setTime] = useState('');
 
   useEffect(() => {
-    if (filterParam) {
-      setActiveFilter(parseFilterParam(filterParam));
-    }
+    setActiveFilter(parseFilterParam(filterParam));
   }, [filterParam]);
 
   const hasSearched = Boolean(from && to);
