@@ -5,6 +5,7 @@ import { apolloClient } from "@/lib/apollo-client";
 
 const STORAGE_KEY = "ridehub_user";
 const GUEST_KEY = "ridehub_guest";
+const SESSION_CHECK_TIMEOUT_MS = 2500;
 
 export interface User {
   id: string;
@@ -49,6 +50,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const verifyWithBackend = useCallback(
     async (cachedUser: User | null, externalSignal?: AbortSignal) => {
       const epoch = authEpochRef.current;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), SESSION_CHECK_TIMEOUT_MS);
+
+      const handleExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          clearTimeout(timeoutId);
+          return;
+        }
+        externalSignal.addEventListener("abort", handleExternalAbort, { once: true });
+      }
+
       try {
         const headers: Record<string, string> = {};
         if (cachedUser?.sessionToken) {
@@ -59,7 +72,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           method: "GET",
           credentials: "include",
           headers,
-          signal: externalSignal,
+          signal: controller.signal,
         });
 
         if (authEpochRef.current !== epoch) return;
@@ -98,6 +111,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } catch {
         // Preserve cached localStorage session on network/timeout errors
+      } finally {
+        clearTimeout(timeoutId);
+        if (externalSignal) {
+          externalSignal.removeEventListener("abort", handleExternalAbort);
+        }
       }
     },
     [clearClientSession, persist]
@@ -141,8 +159,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return () => controller.abort();
     }
 
-    setHydrated(true);
-    return () => controller.abort();
+    const isOAuthCallback =
+      typeof window !== "undefined" &&
+      window.location.pathname === "/login" &&
+      Boolean(new URLSearchParams(window.location.search).get("oauth_code"));
+
+    if (isOAuthCallback) {
+      setHydrated(true);
+      return () => controller.abort();
+    }
+
+    void (async () => {
+      try {
+        await verifyWithBackend(null, controller.signal);
+      } finally {
+        if (!controller.signal.aborted) {
+          setHydrated(true);
+        }
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
   }, [verifyWithBackend]);
 
   useEffect(() => {
