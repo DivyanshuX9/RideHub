@@ -94,25 +94,11 @@ export function useNominatim(query: string, enabled = true, userCoords?: { lat: 
             ...(item.scope === 'local' || item.scope === 'global' ? { scope: item.scope } : {}),
           }));
 
-        // Prioritize local-scoped (<= 50 km) results ahead of global results, sorted by distance
+        // Preserve backend relevance ordering while keeping local-scoped (<= 50 km) results ahead of global results
         if (hasCoords && data.length > 1) {
-          data = [...data]
-            .sort((a, b) => {
-              const aLocal = isLocalResult(a);
-              const bLocal = isLocalResult(b);
-              if (aLocal !== bLocal) return aLocal ? -1 : 1;
-
-              const aHasDist = typeof a.distance_km === 'number' && Number.isFinite(a.distance_km);
-              const bHasDist = typeof b.distance_km === 'number' && Number.isFinite(b.distance_km);
-              if (aHasDist && bHasDist) {
-                return (a.distance_km as number) - (b.distance_km as number);
-              }
-
-              const distA = Math.hypot(parseFloat(a.lat) - userLat!, parseFloat(a.lon) - userLon!);
-              const distB = Math.hypot(parseFloat(b.lat) - userLat!, parseFloat(b.lon) - userLon!);
-              return distA - distB;
-            })
-            .slice(0, 6);
+          const localItems = data.filter((item) => isLocalResult(item));
+          const globalItems = data.filter((item) => !isLocalResult(item));
+          data = [...localItems, ...globalItems].slice(0, 6);
         }
 
         if (requestIdRef.current === currentReqId && !controller.signal.aborted) {
