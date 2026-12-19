@@ -148,13 +148,21 @@ function AuthPageInner() {
     }
 
     const oauthError = searchParams.get("error");
-    if (oauthError === "google_not_configured") {
-      setError("Google login is not configured for this local environment.");
+    if (oauthError === "google_not_configured" || oauthError === "oauth_not_configured") {
+      setError("Google login is not configured for this environment.");
     } else if (oauthError === "oauth_denied") {
       setError("Google login was cancelled.");
     } else if (oauthError === "invalid_state") {
       setError("Google login session expired or had an invalid state. Please try again.");
-    } else if (oauthError === "oauth_failed") {
+    } else if (oauthError === "oauth_token_failed") {
+      setError("Google token exchange failed. Check GOOGLE_CLIENT_SECRET and callback URI configuration.");
+    } else if (oauthError === "oauth_userinfo_failed" || oauthError === "oauth_no_access_token") {
+      setError("Could not retrieve your Google profile. Please try again.");
+    } else if (oauthError === "oauth_email_unverified") {
+      setError("Your Google account email must be verified to sign in.");
+    } else if (oauthError === "oauth_db_failed") {
+      setError("Database error while signing in with Google. Please try again.");
+    } else if (oauthError === "oauth_failed" || oauthError === "oauth_exception" || oauthError === "oauth_missing_code") {
       setError("Google login failed. Please try again.");
     } else if (oauthError) {
       setError("Authentication failed. Please try again.");
