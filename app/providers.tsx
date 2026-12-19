@@ -1,6 +1,7 @@
 'use client';
 
 import { AuthProvider } from '@/components/auth/auth-context';
+import { ProfileProvider } from '@/components/profile/profile-context';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { apolloClient } from '@/lib/apollo-client';
@@ -24,7 +25,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <ApolloProvider client={apolloClient}>
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
-            {children}
+            <ProfileProvider>{children}</ProfileProvider>
           </AuthProvider>
           <Toaster />
         </QueryClientProvider>
