@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { AnimatePresence, motion } from "framer-motion";
-import { Car, Eye, EyeOff, User, Zap } from "lucide-react";
+import { Car, Eye, EyeOff, Loader2, User, Zap } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 
@@ -64,10 +64,11 @@ function AuthPageInner() {
     };
   }, []);
 
-  // Warm up backend serverless/Render instance on login page load
+  // Warm up backend serverless/Render instance and prefetch /profile on login page load
   useEffect(() => {
     fetch(`${API}/health`, { method: "GET" }).catch(() => {});
-  }, []);
+    router.prefetch("/profile");
+  }, [router]);
 
   const go = (path: string) => router.push(path);
 
@@ -96,6 +97,7 @@ function AuthPageInner() {
       setLoading(true);
       setError(null);
       clearAuthError();
+      router.prefetch(getSafeNextPath(searchParams.get("next")));
 
       (async () => {
         try {
@@ -255,6 +257,7 @@ function AuthPageInner() {
   };
 
   const displayedError = error ?? authError;
+  const isCompletingOAuth = loading && Boolean(searchParams.get("oauth_code"));
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-4">
@@ -270,7 +273,17 @@ function AuthPageInner() {
         </div>
 
         <AnimatePresence mode="wait">
-          {mode === "select" && (
+          {isCompletingOAuth ? (
+            <motion.div key="oauth-loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              <Card>
+                <CardContent className="py-10 flex flex-col items-center justify-center gap-3 text-center">
+                  <Loader2 className="h-7 w-7 animate-spin text-primary" />
+                  <div className="font-semibold">Completing Google sign-in...</div>
+                  <div className="text-sm text-muted-foreground">Taking you to your profile</div>
+                </CardContent>
+              </Card>
+            </motion.div>
+          ) : mode === "select" && (
             <motion.div key="select" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
               <Card>
                 <CardHeader>

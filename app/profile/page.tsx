@@ -6,6 +6,7 @@ import { ProfileInfo } from '@/components/profile/profile-info';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { motion } from 'framer-motion';
 import { Bell, Clock, CreditCard, MapPin, Star, Zap } from 'lucide-react';
@@ -154,7 +155,25 @@ export default function ProfilePage() {
     if (hydrated && !user) router.replace("/login");
   }, [user, hydrated, router]);
 
-  if (!hydrated) return null;
+  if (!hydrated) {
+    return (
+      <div className="min-h-screen pt-20">
+        <div className="max-w-7xl mx-auto px-4 md:px-6 lg:px-8 py-6 space-y-6">
+          <div className="flex items-center justify-between">
+            <div className="space-y-2">
+              <Skeleton className="h-7 w-40" />
+              <Skeleton className="h-4 w-64" />
+            </div>
+            <Skeleton className="h-9 w-20" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <Skeleton className="h-64 w-full rounded-xl" />
+            <Skeleton className="h-64 w-full rounded-xl md:col-span-2" />
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!user) return null;
   if (isGuest) return <GuestProfile />;
 
