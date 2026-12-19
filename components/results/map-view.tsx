@@ -11,6 +11,8 @@ interface MapViewProps {
   fromLon?: string;
   toLat?: string;
   toLon?: string;
+  fallbackCenterLat?: number;
+  fallbackCenterLon?: number;
   polyline?: [number, number][];
   tripLoading?: boolean;
   activeBusRoute?: GraphQLBusRouteMatch | null;
@@ -26,6 +28,8 @@ export function MapView({
   fromLon = '',
   toLat = '',
   toLon = '',
+  fallbackCenterLat,
+  fallbackCenterLon,
   polyline,
   tripLoading = false,
   activeBusRoute = null,
@@ -40,6 +44,8 @@ export function MapView({
         fromLon={fromLon}
         toLat={toLat}
         toLon={toLon}
+        fallbackCenterLat={fallbackCenterLat}
+        fallbackCenterLon={fallbackCenterLon}
         polyline={polyline}
         tripLoading={tripLoading}
         activeBusRoute={activeBusRoute}

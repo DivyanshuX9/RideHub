@@ -19,6 +19,8 @@ interface Props {
   fromLon: string;
   toLat: string;
   toLon: string;
+  fallbackCenterLat?: number;
+  fallbackCenterLon?: number;
   polyline?: [number, number][];
   tripLoading?: boolean;
   activeBusRoute?: GraphQLBusRouteMatch | null;
@@ -48,9 +50,21 @@ function parseCoordPair(latStr: string, lonStr: string): [number, number] | null
   return [lat, lon];
 }
 
-async function geocodeViaBackend(query: string, signal?: AbortSignal): Promise<[number, number]> {
+async function geocodeViaBackend(
+  query: string,
+  signal?: AbortSignal,
+  center?: { lat: number; lon: number }
+): Promise<[number, number]> {
   try {
     const params = new URLSearchParams({ q: query, limit: '1' });
+    if (
+      center &&
+      Number.isFinite(center.lat) &&
+      Number.isFinite(center.lon)
+    ) {
+      params.set('lat', String(center.lat));
+      params.set('lon', String(center.lon));
+    }
     const res = await fetch(`${API}/geocode/search?${params.toString()}`, { signal });
     if (res.ok) {
       const data = await res.json();
@@ -208,6 +222,8 @@ export default function LeafletMap({
   fromLon,
   toLat,
   toLon,
+  fallbackCenterLat,
+  fallbackCenterLon,
   polyline,
   tripLoading = false,
   activeBusRoute = null,
@@ -223,6 +239,14 @@ export default function LeafletMap({
   const roadCoordsRef = useRef<{ coords: [number, number][]; dashed: boolean } | null>(null);
   const resolvedThemeRef = useRef<string | undefined>(resolvedTheme);
   resolvedThemeRef.current = resolvedTheme;
+  const fallbackCenterRef = useRef<{ lat: number; lon: number } | undefined>(undefined);
+  fallbackCenterRef.current =
+    typeof fallbackCenterLat === 'number' &&
+    typeof fallbackCenterLon === 'number' &&
+    Number.isFinite(fallbackCenterLat) &&
+    Number.isFinite(fallbackCenterLon)
+      ? { lat: fallbackCenterLat, lon: fallbackCenterLon }
+      : undefined;
 
   const [mapReadyTick, setMapReadyTick] = useState(0);
 
@@ -248,10 +272,17 @@ export default function LeafletMap({
       const parsedA = parseCoordPair(fromLat, fromLon);
       const parsedB = parseCoordPair(toLat, toLon);
 
-      const posA: [number, number] = parsedA ?? (await geocodeViaBackend(from || 'India', controller.signal));
+      const posA: [number, number] =
+        parsedA ?? (await geocodeViaBackend(from || 'India', controller.signal, fallbackCenterRef.current));
       if (!alive()) return;
 
-      const posB: [number, number] = parsedB ?? (await geocodeViaBackend(to || 'India', controller.signal));
+      const toCenter =
+        parsedA || posA[0] !== 20.5937 || posA[1] !== 78.9629
+          ? { lat: posA[0], lon: posA[1] }
+          : fallbackCenterRef.current;
+
+      const posB: [number, number] =
+        parsedB ?? (await geocodeViaBackend(to || 'India', controller.signal, toCenter));
       if (!alive()) return;
 
       const container = containerRef.current!;

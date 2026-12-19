@@ -1,7 +1,9 @@
 'use client';
 
+import { useAuth } from '@/components/auth/auth-context';
 import { RecentRides } from '@/components/home/recent-rides';
 import { SearchBar } from '@/components/home/search-bar';
+import { useProfile } from '@/components/profile/profile-context';
 import { FilterBar } from '@/components/results/filter-bar';
 import { MapView } from '@/components/results/map-view';
 import { MetroRouteSvg } from '@/components/results/metro-route-svg';
@@ -17,9 +19,10 @@ import {
 } from '@/lib/graphql/operations';
 import { computeFallbackTransitSummary } from '@/lib/redirects';
 import { FilterType, parseFilterParam } from '@/lib/ride-filters';
+import { matchSavedLocations, resolveSearchCenter } from '@/lib/saved-location-search';
 import { useQuery } from '@apollo/client/react';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 function parseFiniteCoord(raw: string, min: number, max: number): number | null {
   if (!raw) return null;
@@ -58,6 +61,26 @@ function ResultsPageContent() {
   const toLon = searchParams.get('toLon') || '';
   const filterParam = searchParams.get('filter');
   const promoCode = searchParams.get('promo') || '';
+
+  const { hydrated } = useAuth();
+  const { savedLocations, loading: profileLoading, profileReady } = useProfile();
+  const [browserCoords, setBrowserCoords] = useState<{ lat: number; lon: number } | undefined>(undefined);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => setBrowserCoords({ lat: coords.latitude, lon: coords.longitude }),
+      () => {},
+      { enableHighAccuracy: false, timeout: 4000, maximumAge: 300000 }
+    );
+  }, []);
+
+  const fallbackCenter = useMemo(
+    () => resolveSearchCenter(browserCoords, savedLocations),
+    [browserCoords, savedLocations]
+  );
+  const fallbackCenterRef = useRef(fallbackCenter);
+  fallbackCenterRef.current = fallbackCenter;
 
   const [activeFilter, setActiveFilter] = useState<FilterType>(() => parseFilterParam(filterParam));
   const [showMap, setShowMap] = useState(true);
@@ -103,7 +126,7 @@ function ResultsPageContent() {
     ready: hasUrlCoords,
   });
 
-  // Geocode missing coordinates via backend /geocode/search when URL lacks coords
+  // Geocode missing coordinates via saved locations first, then backend /geocode/search with 50 km center
   useEffect(() => {
     if (!hasSearched) return;
 
@@ -119,12 +142,27 @@ function ResultsPageContent() {
       return;
     }
 
+    if (!hydrated || !profileReady || profileLoading) return;
+    if (resolvedState.key === searchKey && resolvedState.ready) return;
+
     const controller = new AbortController();
     let cancelled = false;
 
-    async function geocodeOne(query: string): Promise<[number | null, number | null]> {
+    async function geocodeOne(
+      query: string,
+      center?: { lat: number; lon: number }
+    ): Promise<[number | null, number | null]> {
+      const savedMatch = matchSavedLocations(savedLocations, query)[0];
+      if (savedMatch && Number.isFinite(savedMatch.lat) && Number.isFinite(savedMatch.lon)) {
+        return [savedMatch.lat, savedMatch.lon];
+      }
+
       try {
         const params = new URLSearchParams({ q: query, limit: '1' });
+        if (center && Number.isFinite(center.lat) && Number.isFinite(center.lon)) {
+          params.set('lat', String(center.lat));
+          params.set('lon', String(center.lon));
+        }
         const res = await fetch(`${API}/geocode/search?${params.toString()}`, {
           signal: controller.signal,
         });
@@ -142,18 +180,22 @@ function ResultsPageContent() {
     }
 
     async function geocodeMissing() {
+      const baseCenter = fallbackCenterRef.current;
       let fLat = parsedFromLat;
       let fLon = parsedFromLon;
       let tLat = parsedToLat;
       let tLon = parsedToLon;
 
-      const [fromPair, toPair] = await Promise.all([
-        fLat === null || fLon === null ? geocodeOne(from) : Promise.resolve<[number | null, number | null]>([fLat, fLon]),
-        tLat === null || tLon === null ? geocodeOne(to) : Promise.resolve<[number | null, number | null]>([tLat, tLon]),
-      ]);
+      if (fLat === null || fLon === null) {
+        [fLat, fLon] = await geocodeOne(from, baseCenter);
+      }
 
-      [fLat, fLon] = fromPair;
-      [tLat, tLon] = toPair;
+      const toCenter =
+        fLat !== null && fLon !== null ? { lat: fLat, lon: fLon } : baseCenter;
+
+      if (tLat === null || tLon === null) {
+        [tLat, tLon] = await geocodeOne(to, toCenter);
+      }
 
       if (!cancelled && !controller.signal.aborted) {
         setResolvedState({
@@ -175,7 +217,13 @@ function ResultsPageContent() {
   }, [
     hasSearched,
     hasUrlCoords,
+    hydrated,
+    profileReady,
+    profileLoading,
+    savedLocations,
     searchKey,
+    resolvedState.key,
+    resolvedState.ready,
     from,
     to,
     parsedFromLat,
@@ -395,6 +443,8 @@ function ResultsPageContent() {
                       fromLon={effectiveFromLon !== null ? String(effectiveFromLon) : ''}
                       toLat={effectiveToLat !== null ? String(effectiveToLat) : ''}
                       toLon={effectiveToLon !== null ? String(effectiveToLon) : ''}
+                      fallbackCenterLat={fallbackCenter?.lat}
+                      fallbackCenterLon={fallbackCenter?.lon}
                       polyline={polyline}
                       tripLoading={isSearching}
                       activeBusRoute={activeBusRoute}

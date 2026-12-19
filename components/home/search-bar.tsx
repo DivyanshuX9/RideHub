@@ -18,11 +18,17 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { NominatimResult, reverseGeocode, useNominatim } from '@/hooks/use-nominatim';
+import { useProfile } from '@/components/profile/profile-context';
 import API from '@/lib/api';
+import {
+  matchSavedLocations,
+  mergeSavedAndGeocodeResults,
+  resolveSearchCenter,
+} from '@/lib/saved-location-search';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Calendar, Clock, Loader2, LocateFixed, MapPin } from 'lucide-react';
+import { ArrowRight, Calendar, Clock, Loader2, LocateFixed, MapPin, Star } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 const HEALTH_WARMUP_KEY = 'ridehub_api_warmed';
 
@@ -31,18 +37,95 @@ interface LatLon {
   lon: string;
 }
 
+function SuggestionRow({
+  id,
+  active,
+  result,
+  onSelect,
+}: {
+  id?: string;
+  active?: boolean;
+  result: NominatimResult;
+  onSelect: (result: NominatimResult) => void;
+}) {
+  const hasDistance =
+    !result.isSaved &&
+    typeof result.distance_km === 'number' &&
+    Number.isFinite(result.distance_km);
+
+  return (
+    <div
+      id={id}
+      role="option"
+      aria-selected={Boolean(active)}
+      className={`px-3 py-2 text-sm rounded-md hover:bg-accent cursor-pointer flex items-start gap-2 ${
+        active ? 'bg-accent text-accent-foreground' : ''
+      }`}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        onSelect(result);
+      }}
+    >
+      {result.isSaved ? (
+        <Star className="h-3.5 w-3.5 mt-1 shrink-0 text-primary" />
+      ) : (
+        <MapPin className="h-3.5 w-3.5 mt-1 shrink-0 text-muted-foreground" />
+      )}
+      <div className="min-w-0 flex-1 flex flex-col gap-1">
+        {result.isSaved && (
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-primary/10 text-primary border border-primary/20 shrink-0">
+              Saved
+            </span>
+            {result.savedLabel && (
+              <span className="text-xs font-semibold text-foreground truncate">
+                {result.savedLabel}
+              </span>
+            )}
+          </div>
+        )}
+        <div className="flex items-start justify-between gap-2 min-w-0">
+          <span
+            className={
+              result.isSaved
+                ? 'text-xs text-muted-foreground truncate flex-1'
+                : 'line-clamp-2 flex-1 text-foreground'
+            }
+          >
+            {result.display_name}
+          </span>
+          {hasDistance && (
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium tabular-nums bg-secondary text-secondary-foreground border border-border shrink-0">
+              {result.distance_km!.toFixed(1)} km
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function LocationSuggestions({
   show,
   loading,
+  query,
   results,
+  activeIndex,
+  listboxId,
+  optionIdPrefix,
   onSelect,
 }: {
   show: boolean;
   loading: boolean;
+  query: string;
   results: NominatimResult[];
+  activeIndex: number;
+  listboxId: string;
+  optionIdPrefix: string;
   onSelect: (result: NominatimResult) => void;
 }) {
   if (!show) return null;
+  const trimmedLen = query.trim().length;
   return (
     <AnimatePresence>
       <motion.div
@@ -51,29 +134,35 @@ function LocationSuggestions({
         exit={{ opacity: 0, y: -6 }}
         className="absolute z-50 left-0 right-0 mt-1 bg-popover shadow-lg rounded-md border overflow-hidden"
       >
-        {loading ? (
-          <div className="flex items-center gap-2 px-3 py-3 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" /> Searching...
-          </div>
-        ) : results.length === 0 ? (
-          <div className="px-3 py-3 text-sm text-muted-foreground">No results found</div>
-        ) : (
-          <div className="p-1 max-h-56 overflow-y-auto">
-            {results.map((r) => (
-              <div
-                key={r.place_id}
-                className="px-3 py-2 text-sm rounded-md hover:bg-accent cursor-pointer flex items-start gap-2"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onSelect(r);
-                }}
-              >
-                <MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0 text-muted-foreground" />
-                <span className="line-clamp-2">{r.display_name}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="Destination suggestions"
+          className="p-1 max-h-60 overflow-y-auto"
+        >
+          {results.map((r, idx) => (
+            <SuggestionRow
+              key={String(r.place_id)}
+              id={`${optionIdPrefix}-${idx}`}
+              active={idx === activeIndex}
+              result={r}
+              onSelect={onSelect}
+            />
+          ))}
+          {loading && trimmedLen >= 2 && (
+            <div className="flex items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> Searching...
+            </div>
+          )}
+          {!loading && results.length === 0 && trimmedLen >= 2 && (
+            <div className="px-3 py-3 text-sm text-muted-foreground">No results found</div>
+          )}
+          {!loading && results.length === 0 && trimmedLen < 2 && (
+            <div className="px-3 py-2.5 text-xs text-muted-foreground">
+              Type 2+ characters to search places
+            </div>
+          )}
+        </div>
       </motion.div>
     </AnimatePresence>
   );
@@ -109,6 +198,7 @@ export function SearchBar({
   onSearch?: (from: string, to: string) => void;
 } = {}) {
   const router = useRouter();
+  const { savedLocations } = useProfile();
   const [from, setFrom] = useState(fromValue || '');
   const [to, setTo] = useState(toValue || '');
   const [fromCoords, setFromCoords] = useState<LatLon | null>(
@@ -122,6 +212,8 @@ export function SearchBar({
   const [time, setTime] = useState<string>(timeProp || '');
   const [fromFocused, setFromFocused] = useState(false);
   const [toFocused, setToFocused] = useState(false);
+  const [fromActiveIdx, setFromActiveIdx] = useState(-1);
+  const [toActiveIdx, setToActiveIdx] = useState(-1);
   const [locatingFrom, setLocatingFrom] = useState(false);
   const [browserCoords, setBrowserCoords] = useState<{ lat: number; lon: number } | undefined>(undefined);
 
@@ -141,20 +233,68 @@ export function SearchBar({
     warmBackendOnce();
   }, [warmBackendOnce]);
 
-  // Silently grab browser coords once for proximity bias
+  // Silently grab browser coords once for 50 km proximity center
   useEffect(() => {
-    if (!navigator.geolocation) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => setBrowserCoords({ lat: coords.latitude, lon: coords.longitude }),
-      () => {}
+      () => {},
+      { enableHighAccuracy: false, timeout: 4000, maximumAge: 300000 }
     );
   }, []);
 
-  const userCoords = fromCoords
-    ? { lat: parseFloat(fromCoords.lat), lon: parseFloat(fromCoords.lon) }
-    : browserCoords;
-  const { results: fromResults, loading: fromLoading } = useNominatim(from, fromFocused, userCoords);
-  const { results: toResults, loading: toLoading } = useNominatim(to, toFocused, userCoords);
+  const fallbackCenter = useMemo(
+    () => resolveSearchCenter(browserCoords, savedLocations),
+    [browserCoords, savedLocations]
+  );
+
+  const toSearchCenter = useMemo(() => {
+    if (fromCoords) {
+      const lat = parseFloat(fromCoords.lat);
+      const lon = parseFloat(fromCoords.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        return { lat, lon };
+      }
+    }
+    return fallbackCenter;
+  }, [fromCoords, fallbackCenter]);
+
+  const { results: fromResults, loading: fromLoading } = useNominatim(
+    from,
+    fromFocused,
+    fallbackCenter
+  );
+  const { results: toResults, loading: toLoading } = useNominatim(
+    to,
+    toFocused,
+    toSearchCenter
+  );
+
+  const fromSavedMatches = useMemo(
+    () => matchSavedLocations(savedLocations, from),
+    [savedLocations, from]
+  );
+  const toSavedMatches = useMemo(
+    () => matchSavedLocations(savedLocations, to),
+    [savedLocations, to]
+  );
+
+  const mergedFromResults = useMemo(
+    () =>
+      mergeSavedAndGeocodeResults(
+        fromSavedMatches,
+        from.trim().length >= 2 ? fromResults : []
+      ),
+    [fromSavedMatches, from, fromResults]
+  );
+  const mergedToResults = useMemo(
+    () =>
+      mergeSavedAndGeocodeResults(
+        toSavedMatches,
+        to.trim().length >= 2 ? toResults : []
+      ),
+    [toSavedMatches, to, toResults]
+  );
 
   useEffect(() => {
     if (fromValue !== undefined) setFrom(fromValue);
@@ -189,14 +329,31 @@ export function SearchBar({
     if (onSearch) onSearch(trimmedFrom, trimmedTo);
 
     // If user typed on PC and pressed Enter without clicking suggestion:
+    // Check saved locations first before falling back to backend geocode results.
     let resolvedFromCoords = fromCoords;
     let resolvedToCoords = toCoords;
 
-    if (!resolvedFromCoords && fromResults.length > 0) {
-      resolvedFromCoords = { lat: fromResults[0].lat, lon: fromResults[0].lon };
+    if (!resolvedFromCoords) {
+      const savedFromMatch = matchSavedLocations(savedLocations, trimmedFrom)[0];
+      if (savedFromMatch) {
+        resolvedFromCoords = {
+          lat: String(savedFromMatch.lat),
+          lon: String(savedFromMatch.lon),
+        };
+      } else if (fromResults.length > 0) {
+        resolvedFromCoords = { lat: fromResults[0].lat, lon: fromResults[0].lon };
+      }
     }
-    if (!resolvedToCoords && toResults.length > 0) {
-      resolvedToCoords = { lat: toResults[0].lat, lon: toResults[0].lon };
+    if (!resolvedToCoords) {
+      const savedToMatch = matchSavedLocations(savedLocations, trimmedTo)[0];
+      if (savedToMatch) {
+        resolvedToCoords = {
+          lat: String(savedToMatch.lat),
+          lon: String(savedToMatch.lon),
+        };
+      } else if (toResults.length > 0) {
+        resolvedToCoords = { lat: toResults[0].lat, lon: toResults[0].lon };
+      }
     }
 
     const params = new URLSearchParams({
@@ -212,12 +369,87 @@ export function SearchBar({
     setFrom(r.display_name);
     setFromCoords({ lat: r.lat, lon: r.lon });
     setFromFocused(false);
+    setFromActiveIdx(-1);
   };
 
   const pickTo = (r: NominatimResult) => {
     setTo(r.display_name);
     setToCoords({ lat: r.lat, lon: r.lon });
     setToFocused(false);
+    setToActiveIdx(-1);
+  };
+
+  const effectiveFromActiveIdx =
+    fromFocused && fromActiveIdx >= 0 && fromActiveIdx < mergedFromResults.length
+      ? fromActiveIdx
+      : -1;
+  const toDropdownVisible =
+    toFocused && (savedLocations.length > 0 || to.trim().length >= 2);
+  const effectiveToActiveIdx =
+    toDropdownVisible && toActiveIdx >= 0 && toActiveIdx < mergedToResults.length
+      ? toActiveIdx
+      : -1;
+
+  const handleFromKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      if (!fromFocused) setFromFocused(true);
+      if (mergedFromResults.length > 0) {
+        e.preventDefault();
+        setFromActiveIdx((prev) =>
+          prev + 1 < mergedFromResults.length ? prev + 1 : 0
+        );
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (!fromFocused) setFromFocused(true);
+      if (mergedFromResults.length > 0) {
+        e.preventDefault();
+        setFromActiveIdx((prev) =>
+          prev > 0 ? prev - 1 : mergedFromResults.length - 1
+        );
+      }
+    } else if (e.key === 'Enter') {
+      if (effectiveFromActiveIdx >= 0) {
+        e.preventDefault();
+        pickFrom(mergedFromResults[effectiveFromActiveIdx]);
+      }
+    } else if (e.key === 'Escape') {
+      if (fromFocused) {
+        e.preventDefault();
+        setFromFocused(false);
+        setFromActiveIdx(-1);
+      }
+    }
+  };
+
+  const handleToKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      if (!toFocused) setToFocused(true);
+      if (mergedToResults.length > 0) {
+        e.preventDefault();
+        setToActiveIdx((prev) =>
+          prev + 1 < mergedToResults.length ? prev + 1 : 0
+        );
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (!toFocused) setToFocused(true);
+      if (mergedToResults.length > 0) {
+        e.preventDefault();
+        setToActiveIdx((prev) =>
+          prev > 0 ? prev - 1 : mergedToResults.length - 1
+        );
+      }
+    } else if (e.key === 'Enter') {
+      if (effectiveToActiveIdx >= 0) {
+        e.preventDefault();
+        pickTo(mergedToResults[effectiveToActiveIdx]);
+      }
+    } else if (e.key === 'Escape') {
+      if (toFocused) {
+        e.preventDefault();
+        setToFocused(false);
+        setToActiveIdx(-1);
+      }
+    }
   };
 
   const handleCurrentLocation = () => {
@@ -258,16 +490,32 @@ export function SearchBar({
                   <Input
                     placeholder="From where?"
                     className="pl-10 pr-10"
+                    role="combobox"
+                    aria-expanded={fromFocused}
+                    aria-controls="from-suggestions-listbox"
+                    aria-activedescendant={
+                      effectiveFromActiveIdx >= 0
+                        ? `from-suggestion-${effectiveFromActiveIdx}`
+                        : undefined
+                    }
                     value={from}
                     onChange={(e) => {
                       setFrom(e.target.value);
                       setFromCoords(null);
+                      setFromActiveIdx(-1);
+                      setFromFocused(true);
                     }}
                     onFocus={() => {
                       warmBackendOnce();
                       setFromFocused(true);
                     }}
-                    onBlur={() => setTimeout(() => setFromFocused(false), 150)}
+                    onKeyDown={handleFromKeyDown}
+                    onBlur={() =>
+                      setTimeout(() => {
+                        setFromFocused(false);
+                        setFromActiveIdx(-1);
+                      }, 150)
+                    }
                   />
                   <TooltipProvider delayDuration={200}>
                     <Tooltip>
@@ -304,7 +552,7 @@ export function SearchBar({
                       exit={{ opacity: 0, y: -6 }}
                       className="absolute z-50 left-0 right-0 mt-1 bg-popover shadow-lg rounded-md border overflow-hidden"
                     >
-                      <div className="p-1 max-h-56 overflow-y-auto">
+                      <div className="p-1 max-h-60 overflow-y-auto">
                         <div
                           className="px-3 py-2 text-sm rounded-md hover:bg-accent cursor-pointer flex items-center gap-2 border-b border-border mb-1"
                           onMouseDown={(e) => {
@@ -320,28 +568,29 @@ export function SearchBar({
                           )}
                           <span className="font-medium text-primary">My location</span>
                         </div>
-                        {from.trim().length >= 2 &&
-                          (fromLoading ? (
-                            <div className="flex items-center gap-2 px-3 py-3 text-sm text-muted-foreground">
-                              <Loader2 className="h-4 w-4 animate-spin" /> Searching...
-                            </div>
-                          ) : fromResults.length === 0 ? (
-                            <div className="px-3 py-3 text-sm text-muted-foreground">No results found</div>
-                          ) : (
-                            fromResults.map((r) => (
-                              <div
-                                key={r.place_id}
-                                className="px-3 py-2 text-sm rounded-md hover:bg-accent cursor-pointer flex items-start gap-2"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  pickFrom(r);
-                                }}
-                              >
-                                <MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0 text-muted-foreground" />
-                                <span className="line-clamp-2">{r.display_name}</span>
-                              </div>
-                            ))
+                        <div
+                          id="from-suggestions-listbox"
+                          role="listbox"
+                          aria-label="Origin suggestions"
+                        >
+                          {mergedFromResults.map((r, idx) => (
+                            <SuggestionRow
+                              key={String(r.place_id)}
+                              id={`from-suggestion-${idx}`}
+                              active={idx === effectiveFromActiveIdx}
+                              result={r}
+                              onSelect={pickFrom}
+                            />
                           ))}
+                        </div>
+                        {from.trim().length >= 2 && fromLoading && (
+                          <div className="flex items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin" /> Searching...
+                          </div>
+                        )}
+                        {from.trim().length >= 2 && !fromLoading && mergedFromResults.length === 0 && (
+                          <div className="px-3 py-3 text-sm text-muted-foreground">No results found</div>
+                        )}
                       </div>
                     </motion.div>
                   </AnimatePresence>
@@ -355,22 +604,42 @@ export function SearchBar({
                   <Input
                     placeholder="Where to?"
                     className="pl-10"
+                    role="combobox"
+                    aria-expanded={toDropdownVisible}
+                    aria-controls="to-suggestions-listbox"
+                    aria-activedescendant={
+                      effectiveToActiveIdx >= 0
+                        ? `to-suggestion-${effectiveToActiveIdx}`
+                        : undefined
+                    }
                     value={to}
                     onChange={(e) => {
                       setTo(e.target.value);
                       setToCoords(null);
+                      setToActiveIdx(-1);
+                      setToFocused(true);
                     }}
                     onFocus={() => {
                       warmBackendOnce();
                       setToFocused(true);
                     }}
-                    onBlur={() => setTimeout(() => setToFocused(false), 150)}
+                    onKeyDown={handleToKeyDown}
+                    onBlur={() =>
+                      setTimeout(() => {
+                        setToFocused(false);
+                        setToActiveIdx(-1);
+                      }, 150)
+                    }
                   />
                 </div>
                 <LocationSuggestions
-                  show={toFocused && to.trim().length >= 2}
+                  show={toDropdownVisible}
                   loading={toLoading}
-                  results={toResults}
+                  query={to}
+                  results={mergedToResults}
+                  activeIndex={effectiveToActiveIdx}
+                  listboxId="to-suggestions-listbox"
+                  optionIdPrefix="to-suggestion"
                   onSelect={pickTo}
                 />
               </div>

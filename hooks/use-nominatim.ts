@@ -4,10 +4,20 @@ import { useEffect, useRef, useState } from 'react';
 import API from '@/lib/api';
 
 export interface NominatimResult {
-  place_id: number;
+  place_id: string | number;
   display_name: string;
   lat: string;
   lon: string;
+  distance_km?: number;
+  scope?: 'local' | 'global';
+  isSaved?: boolean;
+  savedLabel?: string;
+}
+
+function isLocalResult(item: NominatimResult): boolean {
+  if (item.scope === 'local') return true;
+  if (item.scope === 'global') return false;
+  return typeof item.distance_km === 'number' && Number.isFinite(item.distance_km) && item.distance_km <= 50;
 }
 
 export function useNominatim(query: string, enabled = true, userCoords?: { lat: number; lon: number }) {
@@ -66,12 +76,38 @@ export function useNominatim(query: string, enabled = true, userCoords?: { lat: 
           throw new Error(`Geocode search failed with status ${res.status}`);
         }
         const payload = await res.json();
-        let data: NominatimResult[] = Array.isArray(payload) ? payload : [];
+        const rawItems: Record<string, unknown>[] = Array.isArray(payload) ? payload : [];
 
-        // Sort by distance to user if coords available
+        let data: NominatimResult[] = rawItems
+          .filter((item) => item && item.display_name != null && item.lat != null && item.lon != null)
+          .map((item) => ({
+            place_id:
+              typeof item.place_id === 'string' || typeof item.place_id === 'number'
+                ? item.place_id
+                : String(item.display_name),
+            display_name: String(item.display_name),
+            lat: String(item.lat),
+            lon: String(item.lon),
+            ...(typeof item.distance_km === 'number' && Number.isFinite(item.distance_km)
+              ? { distance_km: item.distance_km }
+              : {}),
+            ...(item.scope === 'local' || item.scope === 'global' ? { scope: item.scope } : {}),
+          }));
+
+        // Prioritize local-scoped (<= 50 km) results ahead of global results, sorted by distance
         if (hasCoords && data.length > 1) {
           data = [...data]
             .sort((a, b) => {
+              const aLocal = isLocalResult(a);
+              const bLocal = isLocalResult(b);
+              if (aLocal !== bLocal) return aLocal ? -1 : 1;
+
+              const aHasDist = typeof a.distance_km === 'number' && Number.isFinite(a.distance_km);
+              const bHasDist = typeof b.distance_km === 'number' && Number.isFinite(b.distance_km);
+              if (aHasDist && bHasDist) {
+                return (a.distance_km as number) - (b.distance_km as number);
+              }
+
               const distA = Math.hypot(parseFloat(a.lat) - userLat!, parseFloat(a.lon) - userLon!);
               const distB = Math.hypot(parseFloat(b.lat) - userLat!, parseFloat(b.lon) - userLon!);
               return distA - distB;
@@ -92,7 +128,7 @@ export function useNominatim(query: string, enabled = true, userCoords?: { lat: 
           setLoading(false);
         }
       }
-    }, 350);
+    }, 220);
 
     return () => {
       if (timerRef.current) {
